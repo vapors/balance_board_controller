@@ -1,26 +1,25 @@
-#include "IMUManager.h"
+#include "drivers/IMUManager.h"
+
 #include <math.h>
+
+#include "core/BoardConfig.h"
 
 namespace {
 constexpr uint8_t kBnoAddresses[] = {0x4B, 0x4A};
-constexpr float kTiltThresholdDeg = 12.0f;
-constexpr float kShakeGyroThreshold = 3.5f;
 }
 
 bool IMUManager::begin(TwoWire& wire, EventBus& eventBus) {
   eventBus_ = &eventBus;
-
+  healthy_ = false;
   for (uint8_t addr : kBnoAddresses) {
     if (bno_.begin_I2C(addr, &wire)) {
       healthy_ = true;
       break;
     }
   }
-
   if (!healthy_) {
     return false;
   }
-
   bno_.enableReport(SH2_ROTATION_VECTOR, 10000);
   bno_.enableReport(SH2_ACCELEROMETER, 20000);
   bno_.enableReport(SH2_GYROSCOPE_CALIBRATED, 20000);
@@ -28,56 +27,61 @@ bool IMUManager::begin(TwoWire& wire, EventBus& eventBus) {
 }
 
 void IMUManager::update(uint32_t nowMs, ControllerState& state) {
-  state.imu.healthy = healthy_;
   if (!healthy_) {
+    state.imu.healthy = false;
     return;
   }
 
-  sh2_SensorValue_t val{};
-  while (bno_.getSensorEvent(&val)) {
-    processReport(val, state);
+  sh2_SensorValue_t value;
+  while (bno_.getSensorEvent(&value)) {
+    switch (value.sensorId) {
+      case SH2_ROTATION_VECTOR:
+        updateEulerFromQuat(
+            value.un.rotationVector.real,
+            value.un.rotationVector.i,
+            value.un.rotationVector.j,
+            value.un.rotationVector.k,
+            state);
+        break;
+      case SH2_ACCELEROMETER: {
+        const float x = value.un.accelerometer.x;
+        const float y = value.un.accelerometer.y;
+        const float z = value.un.accelerometer.z;
+        state.imu.accelMag = sqrtf(x * x + y * y + z * z);
+        break;
+      }
+      case SH2_GYROSCOPE_CALIBRATED: {
+        const float x = value.un.gyroscope.x;
+        const float y = value.un.gyroscope.y;
+        const float z = value.un.gyroscope.z;
+        state.imu.gyroMag = sqrtf(x * x + y * y + z * z);
+        const bool shake = state.imu.gyroMag > BoardConfig::SHAKE_GYRO_THRESHOLD;
+        if (shake && !state.imu.shake) {
+          Event event;
+          event.type = EventType::SHAKE;
+          event.timestampMs = nowMs;
+          eventBus_->push(event);
+          state.anyInputActive = true;
+          state.lastInputMs = nowMs;
+        }
+        state.imu.shake = shake;
+        break;
+      }
+      default:
+        break;
+    }
   }
 
-  updateDerivedState(nowMs, state);
-  maybeEmitTiltChange(nowMs, state);
+  updateTiltFlags(state, nowMs);
+  state.imu.healthy = healthy_;
 }
 
-void IMUManager::processReport(const sh2_SensorValue_t& val, ControllerState& state) {
-  switch (val.sensorId) {
-    case SH2_ROTATION_VECTOR:
-      qReal_ = val.un.rotationVector.real;
-      qI_ = val.un.rotationVector.i;
-      qJ_ = val.un.rotationVector.j;
-      qK_ = val.un.rotationVector.k;
-      break;
-
-    case SH2_ACCELEROMETER: {
-      const float x = val.un.accelerometer.x;
-      const float y = val.un.accelerometer.y;
-      const float z = val.un.accelerometer.z;
-      state.imu.accelMag = sqrtf(x * x + y * y + z * z);
-      break;
-    }
-
-    case SH2_GYROSCOPE_CALIBRATED: {
-      const float x = val.un.gyroscope.x;
-      const float y = val.un.gyroscope.y;
-      const float z = val.un.gyroscope.z;
-      state.imu.gyroMag = sqrtf(x * x + y * y + z * z);
-      break;
-    }
-
-    default:
-      break;
-  }
-}
-
-void IMUManager::updateDerivedState(uint32_t /*nowMs*/, ControllerState& state) {
-  const float sinr_cosp = 2.0f * (qReal_ * qI_ + qJ_ * qK_);
-  const float cosr_cosp = 1.0f - 2.0f * (qI_ * qI_ + qJ_ * qJ_);
+void IMUManager::updateEulerFromQuat(float qr, float qi, float qj, float qk, ControllerState& state) {
+  const float sinr_cosp = 2.0f * (qr * qi + qj * qk);
+  const float cosr_cosp = 1.0f - 2.0f * (qi * qi + qj * qj);
   const float roll = atan2f(sinr_cosp, cosr_cosp);
 
-  const float sinp = 2.0f * (qReal_ * qJ_ - qK_ * qI_);
+  const float sinp = 2.0f * (qr * qj - qk * qi);
   float pitch = 0.0f;
   if (fabsf(sinp) >= 1.0f) {
     pitch = copysignf(PI / 2.0f, sinp);
@@ -85,51 +89,34 @@ void IMUManager::updateDerivedState(uint32_t /*nowMs*/, ControllerState& state) 
     pitch = asinf(sinp);
   }
 
-  const float siny_cosp = 2.0f * (qReal_ * qK_ + qI_ * qJ_);
-  const float cosy_cosp = 1.0f - 2.0f * (qJ_ * qJ_ + qK_ * qK_);
+  const float siny_cosp = 2.0f * (qr * qk + qi * qj);
+  const float cosy_cosp = 1.0f - 2.0f * (qj * qj + qk * qk);
   const float yaw = atan2f(siny_cosp, cosy_cosp);
 
   state.imu.rollDeg = roll * 180.0f / PI;
   state.imu.pitchDeg = pitch * 180.0f / PI;
   state.imu.yawDeg = yaw * 180.0f / PI;
-
-  state.imu.tiltedForward = state.imu.pitchDeg > kTiltThresholdDeg;
-  state.imu.tiltedBack = state.imu.pitchDeg < -kTiltThresholdDeg;
-  state.imu.tiltedRight = state.imu.rollDeg > kTiltThresholdDeg;
-  state.imu.tiltedLeft = state.imu.rollDeg < -kTiltThresholdDeg;
-
-  state.imu.shake = state.imu.gyroMag > kShakeGyroThreshold;
 }
 
-void IMUManager::maybeEmitTiltChange(uint32_t nowMs, const ControllerState& state) {
-  if (eventBus_ == nullptr) {
-    return;
-  }
+void IMUManager::updateTiltFlags(ControllerState& state, uint32_t nowMs) {
+  state.imu.tiltedForward = state.imu.pitchDeg > BoardConfig::TILT_DEADZONE_DEG;
+  state.imu.tiltedBack = state.imu.pitchDeg < -BoardConfig::TILT_DEADZONE_DEG;
+  state.imu.tiltedRight = state.imu.rollDeg > BoardConfig::TILT_DEADZONE_DEG;
+  state.imu.tiltedLeft = state.imu.rollDeg < -BoardConfig::TILT_DEADZONE_DEG;
 
-  auto emitTilt = [&](bool current, bool& previous, InputId id) {
-    if (current != previous) {
-      Event event;
-      event.type = EventType::TiltChanged;
-      event.id = id;
-      event.value = current ? 1 : 0;
-      event.timestampMs = nowMs;
-      eventBus_->push(event);
-      previous = current;
-    }
-  };
+  const bool changed = state.imu.tiltedForward != lastTiltForward_ ||
+                       state.imu.tiltedBack != lastTiltBack_ ||
+                       state.imu.tiltedLeft != lastTiltLeft_ ||
+                       state.imu.tiltedRight != lastTiltRight_;
 
-  emitTilt(state.imu.tiltedForward, lastTiltForward_, InputId::TiltForward);
-  emitTilt(state.imu.tiltedBack, lastTiltBack_, InputId::TiltBack);
-  emitTilt(state.imu.tiltedLeft, lastTiltLeft_, InputId::TiltLeft);
-  emitTilt(state.imu.tiltedRight, lastTiltRight_, InputId::TiltRight);
-
-  if (state.imu.shake && !lastShake_) {
+  if (changed) {
     Event event;
-    event.type = EventType::Shake;
-    event.id = InputId::None;
-    event.value = 1;
+    event.type = EventType::TILT_CHANGED;
     event.timestampMs = nowMs;
     eventBus_->push(event);
+    lastTiltForward_ = state.imu.tiltedForward;
+    lastTiltBack_ = state.imu.tiltedBack;
+    lastTiltLeft_ = state.imu.tiltedLeft;
+    lastTiltRight_ = state.imu.tiltedRight;
   }
-  lastShake_ = state.imu.shake;
 }

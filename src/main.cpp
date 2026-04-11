@@ -1,18 +1,19 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+#include "app/FeedbackManager.h"
+#include "app/GameController.h"
 #include "core/BoardConfig.h"
 #include "core/ControllerState.h"
 #include "core/EventBus.h"
 #include "core/Scheduler.h"
-#include "drivers/TouchManager.h"
+#include "drivers/AudioManager.h"
+#include "drivers/BleGamepadManager.h"
 #include "drivers/ButtonManager.h"
+#include "drivers/HapticsManager.h"
 #include "drivers/IMUManager.h"
 #include "drivers/LedManager.h"
-#include "drivers/HapticsManager.h"
-#include "drivers/AudioManager.h"
-#include "app/FeedbackManager.h"
-#include "app/GameController.h"
+#include "drivers/TouchManager.h"
 
 namespace {
 EventBus gEventBus;
@@ -24,6 +25,7 @@ IMUManager gImuManager;
 LedManager gLedManager;
 HapticsManager gHapticsManager;
 AudioManager gAudioManager;
+BleGamepadManager gBleGamepadManager;
 GameController gGameController;
 FeedbackManager gFeedbackManager(gLedManager, gHapticsManager, gAudioManager);
 
@@ -32,7 +34,8 @@ PeriodicTask gButtonTask(BoardConfig::BUTTON_UPDATE_MS);
 PeriodicTask gImuTask(BoardConfig::IMU_UPDATE_MS);
 PeriodicTask gLogicTask(BoardConfig::LOGIC_UPDATE_MS);
 PeriodicTask gFeedbackTask(BoardConfig::LED_UPDATE_MS);
-PeriodicTask gStatusPrintTask(1000);
+PeriodicTask gBleTask(BoardConfig::BLE_UPDATE_MS);
+PeriodicTask gStatusTask(BoardConfig::STATUS_UPDATE_MS);
 
 void drainEvents() {
   Event event;
@@ -42,14 +45,44 @@ void drainEvents() {
   }
 }
 
+const char* modeName(SystemMode mode) {
+  switch (mode) {
+    case SystemMode::MODE_BOOT: return "BOOT";
+    case SystemMode::MODE_IDLE: return "IDLE";
+    case SystemMode::MODE_BLE_GAMEPAD: return "BLE_GAMEPAD";
+    case SystemMode::MODE_DEMO: return "DEMO";
+    default: return "UNKNOWN";
+  }
+}
+
+const char* outputModeName(ControllerOutputMode mode) {
+  switch (mode) {
+    case ControllerOutputMode::OUTPUT_LOCAL_ONLY: return "LOCAL";
+    case ControllerOutputMode::OUTPUT_BLE_GAMEPAD: return "BLE";
+    case ControllerOutputMode::OUTPUT_HYBRID: return "HYBRID";
+    default: return "UNKNOWN";
+  }
+}
+
+const char* profileName(RuntimeProfile profile) {
+  switch (profile) {
+    case RuntimeProfile::PROFILE_GAME: return "GAME";
+    case RuntimeProfile::PROFILE_GAMEPAD: return "GAMEPAD";
+    case RuntimeProfile::PROFILE_HYBRID: return "HYBRID";
+    case RuntimeProfile::PROFILE_DEMO: return "DEMO";
+    default: return "UNKNOWN";
+  }
+}
+
 void printStatus(uint32_t nowMs) {
   Serial.printf(
-      "[STATE] mode=%d touch=%d buttons=%d pitch=%.1f roll=%.1f dpad(U%d D%d L%d R%d C%d) btn(%d%d%d%d) heap=%u time=%lu\n",
-      static_cast<int>(gControllerState.mode),
+      "[STATE] profile=%s mode=%s output=%s ble=%d touch=%d imu=%d dpad(U%d D%d L%d R%d C%d) btn(%d%d%d%d) pitch=%.1f roll=%.1f demoScene=%u heap=%u t=%lu\n",
+      profileName(gControllerState.profile),
+      modeName(gControllerState.mode),
+      outputModeName(gControllerState.outputMode),
+      gControllerState.ble.connected,
       gControllerState.touchHealthy,
-      gControllerState.buttonsHealthy,
-      gControllerState.imu.pitchDeg,
-      gControllerState.imu.rollDeg,
+      gControllerState.imu.healthy,
       gControllerState.dpad.up,
       gControllerState.dpad.down,
       gControllerState.dpad.left,
@@ -59,6 +92,9 @@ void printStatus(uint32_t nowMs) {
       gControllerState.buttons.b2,
       gControllerState.buttons.b3,
       gControllerState.buttons.b4,
+      gControllerState.imu.pitchDeg,
+      gControllerState.imu.rollDeg,
+      gControllerState.demo.sceneIndex,
       ESP.getFreeHeap(),
       static_cast<unsigned long>(nowMs));
 }
@@ -66,9 +102,11 @@ void printStatus(uint32_t nowMs) {
 
 void setup() {
   Serial.begin(115200);
-  delay(500);
+  delay(400);
   Serial.println();
-  Serial.println("Balance Board Controller Skeleton");
+  Serial.println("Balance Board Controller Phase 2.2");
+  Serial.println("Hold BTN1 + BTN2 together ~350ms to cycle profiles | Hold BTN3 + BTN4 for 3s to reset");
+  Serial.println("LED1 = center ring, LED2 = outer perimeter");
 
   Wire.begin(BoardConfig::PIN_I2C_SDA, BoardConfig::PIN_I2C_SCL);
   Wire.setClock(BoardConfig::I2C_CLOCK_HZ);
@@ -81,8 +119,8 @@ void setup() {
   gControllerState.ledsHealthy = gLedManager.begin();
   gControllerState.hapticsHealthy = gHapticsManager.begin();
   gControllerState.audioHealthy = gAudioManager.begin();
-
-  gGameController.begin(gControllerState);
+  gBleGamepadManager.begin(gEventBus, gControllerState);
+  gGameController.begin(gControllerState, gEventBus);
 
   const uint32_t nowMs = millis();
   gTouchTask.reset(nowMs);
@@ -90,13 +128,8 @@ void setup() {
   gImuTask.reset(nowMs);
   gLogicTask.reset(nowMs);
   gFeedbackTask.reset(nowMs);
-  gStatusPrintTask.reset(nowMs);
-
-  Serial.printf("Touch healthy: %d\n", gControllerState.touchHealthy);
-  Serial.printf("IMU healthy: %d\n", gControllerState.imu.healthy);
-  Serial.printf("LEDs healthy: %d\n", gControllerState.ledsHealthy);
-  Serial.printf("Haptics healthy: %d\n", gControllerState.hapticsHealthy);
-  Serial.printf("Audio healthy: %d\n", gControllerState.audioHealthy);
+  gBleTask.reset(nowMs);
+  gStatusTask.reset(nowMs);
 }
 
 void loop() {
@@ -105,11 +138,9 @@ void loop() {
   if (gTouchTask.ready(nowMs)) {
     gTouchManager.update(nowMs, gControllerState);
   }
-
   if (gButtonTask.ready(nowMs)) {
     gButtonManager.update(nowMs, gControllerState);
   }
-
   if (gImuTask.ready(nowMs)) {
     gImuManager.update(nowMs, gControllerState);
   }
@@ -120,11 +151,15 @@ void loop() {
     gGameController.update(nowMs, gControllerState);
   }
 
+  if (gBleTask.ready(nowMs)) {
+    gBleGamepadManager.update(nowMs, gControllerState);
+  }
+
   if (gFeedbackTask.ready(nowMs)) {
     gFeedbackManager.update(nowMs, gControllerState);
   }
 
-  if (gStatusPrintTask.ready(nowMs)) {
+  if (gStatusTask.ready(nowMs)) {
     printStatus(nowMs);
   }
 }

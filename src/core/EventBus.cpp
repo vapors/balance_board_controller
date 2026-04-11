@@ -1,11 +1,11 @@
-#include "EventBus.h"
+#include "core/EventBus.h"
 
 bool EventBus::push(const Event& event) {
-  if (count_ >= EVENT_BUS_CAPACITY) {
+  if (count_ >= EVENT_QUEUE_CAPACITY) {
     return false;
   }
   queue_[tail_] = event;
-  tail_ = (tail_ + 1) % EVENT_BUS_CAPACITY;
+  tail_ = (tail_ + 1) % EVENT_QUEUE_CAPACITY;
   ++count_;
   return true;
 }
@@ -15,21 +15,15 @@ bool EventBus::pop(Event& event) {
     return false;
   }
   event = queue_[head_];
-  head_ = (head_ + 1) % EVENT_BUS_CAPACITY;
+  head_ = (head_ + 1) % EVENT_QUEUE_CAPACITY;
   --count_;
   return true;
 }
 
-void EventBus::clear() {
-  head_ = 0;
-  tail_ = 0;
-  count_ = 0;
-}
-
-size_t EventBus::size() const {
-  return count_;
-}
-
-bool EventBus::isEmpty() const {
+bool EventBus::empty() const {
   return count_ == 0;
+}
+
+void EventBus::clear() {
+  head_ = tail_ = count_ = 0;
 }

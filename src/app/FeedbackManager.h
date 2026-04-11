@@ -1,21 +1,20 @@
 #pragma once
 
-#include "../core/EventBus.h"
-#include "../core/ControllerState.h"
-#include "../drivers/LedManager.h"
-#include "../drivers/HapticsManager.h"
-#include "../drivers/AudioManager.h"
+#include "core/ControllerState.h"
+#include "core/EventBus.h"
+#include "drivers/AudioManager.h"
+#include "drivers/HapticsManager.h"
+#include "drivers/LedManager.h"
 
 class FeedbackManager {
 public:
-  FeedbackManager(LedManager& leds, HapticsManager& haptics, AudioManager& audio)
-      : leds_(leds), haptics_(haptics), audio_(audio) {}
+  FeedbackManager(LedManager& ledManager, HapticsManager& hapticsManager, AudioManager& audioManager);
 
   void handleEvent(const Event& event);
   void update(uint32_t nowMs, const ControllerState& state);
 
 private:
-  LedManager& leds_;
-  HapticsManager& haptics_;
-  AudioManager& audio_;
+  LedManager& ledManager_;
+  HapticsManager& hapticsManager_;
+  AudioManager& audioManager_;
 };

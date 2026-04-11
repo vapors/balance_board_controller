@@ -4,21 +4,18 @@
 
 class PeriodicTask {
 public:
-  explicit PeriodicTask(uint32_t intervalMs = 0) : intervalMs_(intervalMs) {}
+  explicit PeriodicTask(uint32_t intervalMs) : intervalMs_(intervalMs) {}
 
-  void setInterval(uint32_t intervalMs) { intervalMs_ = intervalMs; }
-  void reset(uint32_t now) { lastRunMs_ = now; }
-
-  bool ready(uint32_t now) {
-    if (intervalMs_ == 0) {
-      return true;
-    }
-    if ((now - lastRunMs_) >= intervalMs_) {
-      lastRunMs_ = now;
+  bool ready(uint32_t nowMs) {
+    if ((nowMs - lastRunMs_) >= intervalMs_) {
+      lastRunMs_ = nowMs;
       return true;
     }
     return false;
   }
+
+  void reset(uint32_t nowMs) { lastRunMs_ = nowMs; }
+  uint32_t interval() const { return intervalMs_; }
 
 private:
   uint32_t intervalMs_ = 0;

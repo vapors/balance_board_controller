@@ -1,77 +1,83 @@
-#include "HapticsManager.h"
-#include "../core/BoardConfig.h"
+#include "drivers/HapticsManager.h"
+
+#include <Arduino.h>
+
+#include "core/BoardConfig.h"
 
 namespace {
-const int kMotorPins[4] = {
-  BoardConfig::PIN_MOTOR_FL,
-  BoardConfig::PIN_MOTOR_FR,
-  BoardConfig::PIN_MOTOR_RL,
-  BoardConfig::PIN_MOTOR_RR,
+struct MotorChannel {
+  int pin;
+  int channel;
 };
-const int kMotorChannels[4] = {0, 1, 2, 3};
-}
+
+MotorChannel motors[4] = {
+    {BoardConfig::PIN_MOTOR_FL, 0},
+    {BoardConfig::PIN_MOTOR_FR, 1},
+    {BoardConfig::PIN_MOTOR_RL, 2},
+    {BoardConfig::PIN_MOTOR_RR, 3},
+};
+} // namespace
 
 bool HapticsManager::begin() {
-  for (uint8_t i = 0; i < 4; ++i) {
-    ledcSetup(kMotorChannels[i], BoardConfig::MOTOR_PWM_FREQ, BoardConfig::MOTOR_PWM_RES);
-    ledcAttachPin(kMotorPins[i], kMotorChannels[i]);
-    ledcWrite(kMotorChannels[i], 0);
+  for (const auto& motor : motors) {
+    ledcSetup(motor.channel, BoardConfig::MOTOR_PWM_FREQ, BoardConfig::MOTOR_PWM_RES);
+    ledcAttachPin(motor.pin, motor.channel);
+    ledcWrite(motor.channel, 0);
   }
-  ready_ = true;
   return true;
 }
 
-void HapticsManager::update(uint32_t nowMs, const ControllerState& /*state*/) {
-  if (!ready_) {
-    return;
-  }
-
-  if (pulseUntilMs_ > nowMs) {
-    for (uint8_t i = 0; i < 4; ++i) {
-      setMotor(i, (pulseMask_ & (1U << i)) ? intensity_ : 0);
-    }
-  } else {
-    stopAll();
-  }
-}
-
 void HapticsManager::handleEvent(const Event& event) {
-  if (!ready_) {
-    return;
-  }
-
-  switch (event.id) {
-    case InputId::TouchLeft: pulseMask(0b0101, 180, event.timestampMs + 90); break;
-    case InputId::TouchRight: pulseMask(0b1010, 180, event.timestampMs + 90); break;
-    case InputId::TouchUp: pulseMask(0b0011, 160, event.timestampMs + 80); break;
-    case InputId::TouchDown: pulseMask(0b1100, 160, event.timestampMs + 80); break;
-    case InputId::TouchCenter: pulseMask(0b1111, 120, event.timestampMs + 70); break;
+  switch (event.type) {
+    case EventType::BUTTON_DOWN:
+      demoPattern_ = 1;
+      transientUntilMs_ = millis() + 90;
+      break;
+    case EventType::TOUCH_DOWN:
+      demoPattern_ = 2;
+      transientUntilMs_ = millis() + 120;
+      break;
+    case EventType::SHAKE:
+      demoPattern_ = 3;
+      transientUntilMs_ = millis() + 180;
+      break;
     default:
-      if (event.type == EventType::Shake) {
-        pulseMask(0b1111, 200, event.timestampMs + 140);
-      }
       break;
   }
 }
 
-void HapticsManager::stopAll() {
-  for (uint8_t i = 0; i < 4; ++i) {
-    setMotor(i, 0);
+void HapticsManager::update(uint32_t nowMs, const ControllerState& state) {
+  if (transientUntilMs_ > nowMs) {
+    switch (demoPattern_) {
+      case 1: writeAll(90, 90, 0, 0); return;
+      case 2: writeAll(0, 0, 100, 100); return;
+      case 3: writeAll(160, 160, 160, 160); return;
+      default: break;
+    }
   }
-  pulseMask_ = 0;
-  intensity_ = 0;
-  pulseUntilMs_ = 0;
-}
 
-void HapticsManager::setMotor(uint8_t index, uint8_t value) {
-  if (index >= 4) {
+  if (state.mode == SystemMode::MODE_DEMO) {
+    const uint8_t pulse = 40 + (sin(nowMs / 150.0f) + 1.0f) * 45;
+    switch (state.demo.sceneIndex % 4) {
+      case 0: writeAll(pulse, 0, pulse, 0); break;
+      case 1: writeAll(0, pulse, 0, pulse); break;
+      case 2: writeAll(pulse, pulse, pulse, pulse); break;
+      case 3: writeAll(0, 0, pulse, pulse); break;
+    }
     return;
   }
-  ledcWrite(kMotorChannels[index], value);
+
+  writeAll(0, 0, 0, 0);
 }
 
-void HapticsManager::pulseMask(uint8_t motorMask, uint8_t intensity, uint32_t untilMs) {
-  pulseMask_ = motorMask;
-  intensity_ = intensity;
-  pulseUntilMs_ = untilMs;
+void HapticsManager::triggerDemoPulse(uint8_t patternIndex) {
+  demoPattern_ = patternIndex;
+  transientUntilMs_ = millis() + 220;
+}
+
+void HapticsManager::writeAll(uint8_t fl, uint8_t fr, uint8_t rl, uint8_t rr) {
+  ledcWrite(motors[0].channel, fl);
+  ledcWrite(motors[1].channel, fr);
+  ledcWrite(motors[2].channel, rl);
+  ledcWrite(motors[3].channel, rr);
 }

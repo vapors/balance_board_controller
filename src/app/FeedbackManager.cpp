@@ -1,13 +1,25 @@
-#include "FeedbackManager.h"
+#include "app/FeedbackManager.h"
+
+FeedbackManager::FeedbackManager(LedManager& ledManager, HapticsManager& hapticsManager, AudioManager& audioManager)
+    : ledManager_(ledManager), hapticsManager_(hapticsManager), audioManager_(audioManager) {}
 
 void FeedbackManager::handleEvent(const Event& event) {
-  leds_.handleEvent(event);
-  haptics_.handleEvent(event);
-  audio_.handleEvent(event);
+  ledManager_.handleEvent(event);
+  hapticsManager_.handleEvent(event);
+  audioManager_.handleEvent(event);
+
+  if (event.type == EventType::DEMO_SCENE_CHANGED) {
+    ledManager_.setDemoFlash(0x202020);
+    hapticsManager_.triggerDemoPulse((event.value % 3) + 1);
+  }
+
+  if (event.type == EventType::PROFILE_CHANGED) {
+    hapticsManager_.triggerDemoPulse((event.value % 3) + 1);
+  }
 }
 
 void FeedbackManager::update(uint32_t nowMs, const ControllerState& state) {
-  leds_.update(nowMs, state);
-  haptics_.update(nowMs, state);
-  audio_.update(nowMs, state);
+  ledManager_.update(nowMs, state);
+  hapticsManager_.update(nowMs, state);
+  audioManager_.update(nowMs, state);
 }

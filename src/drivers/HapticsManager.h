@@ -1,22 +1,18 @@
 #pragma once
 
-#include <Arduino.h>
-#include "../core/EventBus.h"
-#include "../core/ControllerState.h"
+#include "core/ControllerState.h"
+#include "core/EventBus.h"
 
 class HapticsManager {
 public:
   bool begin();
-  void update(uint32_t nowMs, const ControllerState& state);
   void handleEvent(const Event& event);
-  void stopAll();
+  void update(uint32_t nowMs, const ControllerState& state);
+  void triggerDemoPulse(uint8_t patternIndex);
 
 private:
-  void setMotor(uint8_t index, uint8_t value);
-  void pulseMask(uint8_t motorMask, uint8_t intensity, uint32_t untilMs);
+  void writeAll(uint8_t fl, uint8_t fr, uint8_t rl, uint8_t rr);
 
-  bool ready_ = false;
-  uint8_t pulseMask_ = 0;
-  uint8_t intensity_ = 0;
-  uint32_t pulseUntilMs_ = 0;
+  uint8_t demoPattern_ = 0;
+  uint32_t transientUntilMs_ = 0;
 };

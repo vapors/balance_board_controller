@@ -1,27 +1,40 @@
-# ESP32-S3 Balance Board Controller Skeleton
+# Balance Board Controller Phase 2.2
 
-This is a PlatformIO-ready starter project for your balance board / controller platform.
+This build adds:
+- global profile cycling with BTN1 + BTN2 hold
+- global reset with BTN3 + BTN4 hold and red LED ramp
+- event-queue-based audio cue handling with placeholder WAV assets
+- IMU-driven balance LED visualization for non-demo modes
+- demo mode that no longer overwrites physical button state
 
-## Included subsystems
-- TouchManager (MPR121 D-pad abstraction)
-- ButtonManager (4 physical buttons with debounce)
-- IMUManager (BNO085 quaternion + derived tilt/shake state)
-- LedManager (centralized NeoPixel rendering)
-- HapticsManager (4 PWM haptic channels)
-- AudioManager (basic I2S tone feedback)
-- EventBus (edge-driven input events)
-- GameController (system mode switching scaffold)
-- FeedbackManager (routes events to LEDs, haptics, and audio)
+## Profile mapping
+- PROFILE_GAME -> MODE_IDLE + OUTPUT_LOCAL_ONLY
+- PROFILE_GAMEPAD -> MODE_BLE_GAMEPAD + OUTPUT_BLE_GAMEPAD
+- PROFILE_HYBRID -> MODE_IDLE + OUTPUT_HYBRID
+- PROFILE_DEMO -> MODE_DEMO + OUTPUT_LOCAL_ONLY
 
-## Notes
-- This is intentionally a clean architecture skeleton, not the final optimized firmware.
-- Touch is treated as an isolated protected input path.
-- Core pin assignments mirror your diagnostic firmware layout.
-- Dual-core / FreeRTOS task partitioning can be added next once the single-loop architecture is stable.
+## Filesystem audio
+Upload SPIFFS after flashing:
+- PlatformIO: Upload Filesystem Image
+- or `pio run -t uploadfs`
 
-## Suggested next steps
-1. Create a new PlatformIO project for your ESP32-S3 board.
-2. Replace the generated `src` folder and `platformio.ini` with the contents of this zip.
-3. Build and resolve any local library/version differences.
-4. Test subsystem bring-up one by one.
-5. Then split time-sensitive subsystems across ESP32 cores deliberately.
+## Placeholder WAV files included
+These are temporary stand-ins so you can replace them later without changing filenames:
+- /ui_click.wav
+- /ui_confirm.wav
+- /ui_warning.wav
+- /ble_connected.wav
+- /ble_disconnected.wav
+- /reset_arming.wav
+- /reset_triggered.wav
+- /demo_scene_0.wav
+- /demo_scene_1.wav
+- /demo_scene_2.wav
+- /demo_scene_3.wav
+- /game_start.wav
+- /game_over.wav
+- /game_success.wav
+- /game_fail.wav
+- /game_score.wav
+- /game_hit.wav
+- /game_warning.wav
