@@ -28,6 +28,22 @@ private:
   uint32_t computeOuterBalanceColor(float influence, float tiltMag) const;
   float computeOuterAngleRad(uint16_t index) const;
 
+//demo scene helpers:
+  uint32_t lerpColor(
+      Adafruit_NeoPixel& strip,
+      uint8_t r1, uint8_t g1, uint8_t b1,
+      uint8_t r2, uint8_t g2, uint8_t b2,
+      float t);
+
+  void clearNoShow();
+  void fillCenterNoShow(uint32_t color);
+  void fillOuterNoShow(uint32_t color);
+  void addOuterComet(int head, int tail, uint32_t color);
+  void addCenterPulse(float strength, uint32_t color);
+  void drawOuterShockwave(float progress, uint32_t color);
+  void showDemoScene3Timed(uint32_t elapsedMs);
+
+
   Adafruit_NeoPixel centerRing_;
   Adafruit_NeoPixel outerEdge_;
   bool ready_ = false;

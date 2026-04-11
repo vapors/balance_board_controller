@@ -20,35 +20,84 @@ uint16_t readLe16(const uint8_t* data) {
 bool AudioManager::begin() {
   initI2S();
   fsReady_ = SPIFFS.begin(true);
+  queueMutex_ = xSemaphoreCreateMutex();
   ready_ = true;
+
+  xTaskCreatePinnedToCore(
+      audioTaskEntry,
+      "AudioTask",
+      4096,
+      this,
+      1,
+      &audioTaskHandle_,
+      1);
+
   return true;
 }
 
 bool AudioManager::enqueue(const AudioRequest& request) {
-  if (request.cue == AudioCue::NONE) {
+  if (!ready_ || request.cue == AudioCue::NONE) {
     return false;
+  }
+
+  if (queueMutex_) {
+    xSemaphoreTake(queueMutex_, portMAX_DELAY);
   }
 
   if (!request.allowRepeat && request.cue == lastCue_) {
+    if (queueMutex_) {
+      xSemaphoreGive(queueMutex_);
+    }
     return false;
   }
 
-  if (request.interrupt && queueCount_ > 0) {
+  if (request.interrupt) {
     queueHead_ = 0;
     queueTail_ = 0;
     queueCount_ = 0;
   }
 
   if (queueCount_ >= AUDIO_REQUEST_QUEUE_CAPACITY) {
+    if (queueMutex_) {
+      xSemaphoreGive(queueMutex_);
+    }
     return false;
   }
 
   queue_[queueTail_] = request;
   queueTail_ = (queueTail_ + 1) % AUDIO_REQUEST_QUEUE_CAPACITY;
   ++queueCount_;
+
+  if (queueMutex_) {
+    xSemaphoreGive(queueMutex_);
+  }
   return true;
 }
 
+
+bool AudioManager::dequeue(AudioRequest& out) {
+  if (queueMutex_) {
+    xSemaphoreTake(queueMutex_, portMAX_DELAY);
+  }
+
+  if (queueCount_ == 0) {
+    if (queueMutex_) {
+      xSemaphoreGive(queueMutex_);
+    }
+    return false;
+  }
+
+  out = queue_[queueHead_];
+  queueHead_ = (queueHead_ + 1) % AUDIO_REQUEST_QUEUE_CAPACITY;
+  --queueCount_;
+
+  if (queueMutex_) {
+    xSemaphoreGive(queueMutex_);
+  }
+  return true;
+}
+
+/*
 bool AudioManager::popNext(AudioRequest& request) {
   if (queueCount_ == 0) {
     return false;
@@ -58,60 +107,89 @@ bool AudioManager::popNext(AudioRequest& request) {
   --queueCount_;
   return true;
 }
+*/
 
 void AudioManager::handleEvent(const Event& event) {
   AudioRequest req;
+  bool shouldEnqueue = false;
+
   switch (event.type) {
     case EventType::BUTTON_DOWN:
-      req = {AudioCue::UI_CLICK, 3, false, true, 0.7f};
-      enqueue(req);
+      if (event.value != 99) {
+        req = AudioRequest(AudioCue::UI_CLICK, 3, false, true, 0.7f);
+        shouldEnqueue = true;
+      }
       break;
+
     case EventType::TOUCH_DOWN:
-      req = {AudioCue::UI_CONFIRM, 4, false, true, 0.75f};
-      enqueue(req);
+      req = AudioRequest(AudioCue::UI_CONFIRM, 4, false, true, 0.75f);
+      shouldEnqueue = true;
       break;
+
     case EventType::SHAKE:
-      req = {AudioCue::GAME_HIT, 6, true, true, 0.9f};
-      enqueue(req);
+      req = AudioRequest(AudioCue::GAME_HIT, 6, true, true, 0.9f);
+      shouldEnqueue = true;
       break;
+
     case EventType::BLE_CONNECTED:
-      req = {AudioCue::BLE_CONNECTED, 8, true, false, 0.8f};
-      enqueue(req);
+      req = AudioRequest(AudioCue::BLE_CONNECTED, 8, true, false, 0.8f);
+      shouldEnqueue = true;
       break;
+
     case EventType::BLE_DISCONNECTED:
-      req = {AudioCue::BLE_DISCONNECTED, 8, true, false, 0.8f};
-      enqueue(req);
+      req = AudioRequest(AudioCue::BLE_DISCONNECTED, 8, true, false, 0.8f);
+      shouldEnqueue = true;
       break;
+
     case EventType::PROFILE_CHANGED:
       switch (static_cast<RuntimeProfile>(event.value)) {
         case RuntimeProfile::PROFILE_GAME:
-          req = {AudioCue::MODE_GAME, 10, true, false, 1.0f};
+          req = AudioRequest(AudioCue::MODE_GAME, 10, true, false, 1.0f);
+          shouldEnqueue = true;
           break;
         case RuntimeProfile::PROFILE_GAMEPAD:
-          req = {AudioCue::MODE_GAMEPAD, 10, true, false, 1.0f};
+          req = AudioRequest(AudioCue::MODE_GAMEPAD, 10, true, false, 1.0f);
+          shouldEnqueue = true;
           break;
         case RuntimeProfile::PROFILE_HYBRID:
-          req = {AudioCue::MODE_HYBRID, 10, true, false, 1.0f};
+          req = AudioRequest(AudioCue::MODE_HYBRID, 10, true, false, 1.0f);
+          shouldEnqueue = true;
           break;
         case RuntimeProfile::PROFILE_DEMO:
-          req = {AudioCue::MODE_DEMO, 10, true, false, 1.0f};
+          req = AudioRequest(AudioCue::MODE_DEMO, 10, true, false, 1.0f);
+          shouldEnqueue = true;
           break;
       }
-      enqueue(req);
       break;
+
     case EventType::DEMO_SCENE_CHANGED:
       switch (event.value % 4) {
-        case 0: req = {AudioCue::DEMO_SCENE_0, 5, false, false, 0.9f}; break;
-        case 1: req = {AudioCue::DEMO_SCENE_1, 5, false, false, 0.9f}; break;
-        case 2: req = {AudioCue::DEMO_SCENE_2, 5, false, false, 0.9f}; break;
-        default: req = {AudioCue::DEMO_SCENE_3, 5, false, false, 0.9f}; break;
+        case 0:
+          req = AudioRequest(AudioCue::DEMO_SCENE_0, 5, false, false, 0.9f);
+          break;
+        case 1:
+          req = AudioRequest(AudioCue::DEMO_SCENE_1, 5, false, false, 0.9f);
+          break;
+        case 2:
+          req = AudioRequest(AudioCue::DEMO_SCENE_2, 5, false, false, 0.9f);
+          break;
+        default:
+          req = AudioRequest(AudioCue::DEMO_SCENE_3, 5, false, false, 0.9f);
+          break;
       }
-      enqueue(req);
+      shouldEnqueue = true;
       break;
+
     default:
       break;
   }
+
+  if (shouldEnqueue) {
+    enqueue(req);
+  }
 }
+
+
 
 void AudioManager::update(uint32_t nowMs, const ControllerState& state) {
   if (!ready_) {
@@ -120,28 +198,46 @@ void AudioManager::update(uint32_t nowMs, const ControllerState& state) {
 
   if (state.resetArmed && (nowMs - lastResetArmingToneMs_) > 350) {
     lastResetArmingToneMs_ = nowMs;
-    AudioRequest req{AudioCue::RESET_ARMING, 12, true, true, 0.8f};
-    enqueue(req);
+    enqueue(AudioRequest(AudioCue::RESET_ARMING, 12, true, true, 0.8f));
   }
-
-  AudioRequest request;
-  if (!popNext(request)) {
-    return;
-  }
-
-  triggerCue(request.cue, request.gain, state);
-  lastCue_ = request.cue;
 }
 
+
 void AudioManager::playDemoCue(uint8_t cueIndex) {
-  AudioRequest req;
   switch (cueIndex % 4) {
-    case 0: req = {AudioCue::DEMO_SCENE_0, 5, false, false, 0.9f}; break;
-    case 1: req = {AudioCue::DEMO_SCENE_1, 5, false, false, 0.9f}; break;
-    case 2: req = {AudioCue::DEMO_SCENE_2, 5, false, false, 0.9f}; break;
-    default: req = {AudioCue::DEMO_SCENE_3, 5, false, false, 0.9f}; break;
+    case 0:
+      enqueue(AudioRequest(AudioCue::DEMO_SCENE_0, 5, false, false, 0.9f));
+      break;
+    case 1:
+      enqueue(AudioRequest(AudioCue::DEMO_SCENE_1, 5, false, false, 0.9f));
+      break;
+    case 2:
+      enqueue(AudioRequest(AudioCue::DEMO_SCENE_2, 5, false, false, 0.9f));
+      break;
+    default:
+      enqueue(AudioRequest(AudioCue::DEMO_SCENE_3, 5, false, false, 0.9f));
+      break;
   }
-  enqueue(req);
+}
+
+
+
+
+void AudioManager::audioTaskEntry(void* param) {
+  AudioManager* self = static_cast<AudioManager*>(param);
+  self->audioTaskLoop();
+}
+
+void AudioManager::audioTaskLoop() {
+  while (true) {
+    AudioRequest req;
+    if (dequeue(req)) {
+      triggerCue(req.cue, req.gain);
+      lastCue_ = req.cue;
+    } else {
+      vTaskDelay(pdMS_TO_TICKS(10));
+    }
+  }
 }
 
 void AudioManager::initI2S() {
@@ -342,9 +438,9 @@ const char* AudioManager::cueToWav(AudioCue cue) const {
   }
 }
 
-void AudioManager::triggerCue(AudioCue cue, float gain, const ControllerState& state) {
-  (void)state;
-  switch (cue) {
+//void AudioManager::triggerCue(AudioCue cue, float gain, const ControllerState& state) {  (void)state;
+ void AudioManager::triggerCue(AudioCue cue, float gain) {
+   switch (cue) {
     case AudioCue::UI_CLICK:
       if (!playWavFromFs(cueToWav(cue))) playTone(880.0f, 55, 0.18f * gain);
       break;

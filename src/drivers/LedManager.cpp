@@ -280,6 +280,237 @@ void LedManager::showImuBalance(const ControllerState& state, uint32_t nowMs) {
   outerEdge_.show();
 }
 
+
+static float clamp01(float x) {
+  if (x < 0.0f) return 0.0f;
+  if (x > 1.0f) return 1.0f;
+  return x;
+}
+
+static uint8_t lerp8(uint8_t a, uint8_t b, float t) {
+  t = clamp01(t);
+  return static_cast<uint8_t>(a + (b - a) * t);
+}
+
+uint32_t LedManager::lerpColor(
+    Adafruit_NeoPixel& strip,
+    uint8_t r1, uint8_t g1, uint8_t b1,
+    uint8_t r2, uint8_t g2, uint8_t b2,
+    float t) {
+  return strip.Color(
+      lerp8(r1, r2, t),
+      lerp8(g1, g2, t),
+      lerp8(b1, b2, t));
+}
+
+void LedManager::clearNoShow() {
+  centerRing_.clear();
+  outerEdge_.clear();
+}
+
+void LedManager::fillCenterNoShow(uint32_t color) {
+  for (uint16_t i = 0; i < centerRing_.numPixels(); ++i) {
+    centerRing_.setPixelColor(i, color);
+  }
+}
+
+void LedManager::fillOuterNoShow(uint32_t color) {
+  for (uint16_t i = 0; i < outerEdge_.numPixels(); ++i) {
+    outerEdge_.setPixelColor(i, color);
+  }
+}
+
+void LedManager::addOuterComet(int head, int tail, uint32_t color) {
+  const int n = outerEdge_.numPixels();
+  for (int t = 0; t < tail; ++t) {
+    int idx = head - t;
+    while (idx < 0) idx += n;
+    idx %= n;
+
+    float fade = 1.0f - (float)t / (float)tail;
+    uint8_t r = (uint8_t)(((color >> 16) & 0xFF) * fade);
+    uint8_t g = (uint8_t)(((color >> 8) & 0xFF) * fade);
+    uint8_t b = (uint8_t)((color & 0xFF) * fade);
+
+    outerEdge_.setPixelColor(idx, outerEdge_.Color(r, g, b));
+  }
+}
+
+void LedManager::addCenterPulse(float strength, uint32_t color) {
+  strength = clamp01(strength);
+  uint8_t r = (uint8_t)(((color >> 16) & 0xFF) * strength);
+  uint8_t g = (uint8_t)(((color >> 8) & 0xFF) * strength);
+  uint8_t b = (uint8_t)((color & 0xFF) * strength);
+
+  for (uint16_t i = 0; i < centerRing_.numPixels(); ++i) {
+    centerRing_.setPixelColor(i, centerRing_.Color(r, g, b));
+  }
+}
+
+void LedManager::drawOuterShockwave(float progress, uint32_t color) {
+  progress = clamp01(progress);
+  const int n = outerEdge_.numPixels();
+  const int centerA = 0;
+  const int centerB = n / 2;
+
+  int radius = (int)(progress * (n / 2));
+  int width = 10;
+
+  for (int c = 0; c < 2; ++c) {
+    int center = (c == 0) ? centerA : centerB;
+    for (int w = -width; w <= width; ++w) {
+      int idx1 = center + radius + w;
+      int idx2 = center - radius + w;
+
+      while (idx1 < 0) idx1 += n;
+      while (idx2 < 0) idx2 += n;
+      idx1 %= n;
+      idx2 %= n;
+
+      float fade = 1.0f - fabsf((float)w / (float)width);
+      uint8_t r = (uint8_t)(((color >> 16) & 0xFF) * fade);
+      uint8_t g = (uint8_t)(((color >> 8) & 0xFF) * fade);
+      uint8_t b = (uint8_t)((color & 0xFF) * fade);
+
+      outerEdge_.setPixelColor(idx1, outerEdge_.Color(r, g, b));
+      outerEdge_.setPixelColor(idx2, outerEdge_.Color(r, g, b));
+    }
+  }
+}
+
+
+
+
+void LedManager::showDemoScene3Timed(uint32_t elapsedMs) {
+  clearNoShow();
+
+  // Timing windows in milliseconds
+  if (elapsedMs < 8000) {
+    // 0–8s: ignition / wake-up
+    float breath = 0.18f + 0.12f * (sinf(elapsedMs / 500.0f) * 0.5f + 0.5f);
+    addCenterPulse(breath, centerRing_.Color(120, 20, 160));
+
+    int head = (elapsedMs / 28) % outerEdge_.numPixels();
+    addOuterComet(head, 40, outerEdge_.Color(30, 0, 80));
+  }
+  else if (elapsedMs < 18000) {
+    // 8–18s: expansion / build
+    float t = (elapsedMs - 8000) / 10000.0f;
+
+    uint32_t centerColor = lerpColor(centerRing_,
+        140, 20, 180,
+        0, 180, 255,
+        0.5f + 0.5f * sinf(elapsedMs / 700.0f));
+    fillCenterNoShow(centerColor);
+
+    int n = outerEdge_.numPixels();
+    int headA = (elapsedMs / 16) % n;
+    int headB = (n - headA) % n;
+
+    addOuterComet(headA, 55, outerEdge_.Color(180, 0, 255));
+    addOuterComet(headB, 55, outerEdge_.Color(0, 160, 255));
+
+    // sparse sparkle accents
+    if (((elapsedMs / 120) % 6) == 0) {
+      for (int i = 0; i < 10; ++i) {
+        int idx = (headA + i * 17) % n;
+        outerEdge_.setPixelColor(idx, outerEdge_.Color(255, 255, 255));
+      }
+    }
+  }
+  else if (elapsedMs < 22000) {
+    // 18–22s: first impact / shockwave
+    float t = (elapsedMs - 18000) / 4000.0f;
+    float pulse = 1.0f - t;
+
+    fillCenterNoShow(centerRing_.Color(
+        (uint8_t)(255 * pulse),
+        (uint8_t)(255 * pulse),
+        255));
+
+    drawOuterShockwave(t, outerEdge_.Color(255, 255, 255));
+
+    // cyan afterglow
+    for (uint16_t i = 0; i < outerEdge_.numPixels(); ++i) {
+      uint32_t prev = outerEdge_.getPixelColor(i);
+      uint8_t r = (prev >> 16) & 0xFF;
+      uint8_t g = (prev >> 8) & 0xFF;
+      uint8_t b = prev & 0xFF;
+      outerEdge_.setPixelColor(i, outerEdge_.Color(
+          r,
+          (uint8_t)max((int)g, 100),
+          (uint8_t)max((int)b, 180)));
+    }
+  }
+  else if (elapsedMs < 29000) {
+    // 22–29s: cruising orbit
+    for (uint16_t i = 0; i < centerRing_.numPixels(); ++i) {
+      centerRing_.setPixelColor(i, wheel((i * 4 + elapsedMs / 12) & 255));
+    }
+
+    for (uint16_t i = 0; i < outerEdge_.numPixels(); ++i) {
+      outerEdge_.setPixelColor(i, wheel((i * 2 + elapsedMs / 10) & 255));
+    }
+  }
+  else if (elapsedMs < 31000) {
+    // 29–31s: second impact / collapse and release
+    float t = (elapsedMs - 29000) / 2000.0f;
+    int n = outerEdge_.numPixels();
+    int half = n / 2;
+
+    fillCenterNoShow(centerRing_.Color(255, 120, 20));
+
+    for (uint16_t i = 0; i < outerEdge_.numPixels(); ++i) {
+      outerEdge_.setPixelColor(i, outerEdge_.Color(10, 0, 0));
+    }
+
+    int collapse = (int)((1.0f - fabsf(2.0f * t - 1.0f)) * half);
+
+    for (int i = 0; i < 18; ++i) {
+      int idx1 = (collapse + i) % n;
+      int idx2 = (half - collapse + i + n) % n;
+      outerEdge_.setPixelColor(idx1, outerEdge_.Color(255, 80, 0));
+      outerEdge_.setPixelColor(idx2, outerEdge_.Color(255, 180, 0));
+    }
+  }
+  else if (elapsedMs < 40000) {
+    // 31–40s: showcase / perimeter scan
+    float breath = 0.4f + 0.2f * (sinf(elapsedMs / 800.0f) * 0.5f + 0.5f);
+    addCenterPulse(breath, centerRing_.Color(0, 180, 220));
+
+    int n = outerEdge_.numPixels();
+    int scan = (elapsedMs / 10) % n;
+    int quarter = n / 4;
+
+    addOuterComet(scan, 45, outerEdge_.Color(0, 180, 255));
+    addOuterComet((scan + quarter) % n, 45, outerEdge_.Color(255, 0, 180));
+    addOuterComet((scan + 2 * quarter) % n, 45, outerEdge_.Color(0, 255, 180));
+    addOuterComet((scan + 3 * quarter) % n, 45, outerEdge_.Color(255, 100, 0));
+  }
+  else {
+    // 40s+: finale bloom
+    float t = clamp01((elapsedMs - 40000) / 3600.0f);
+
+    uint32_t centerColor = lerpColor(centerRing_,
+        255, 255, 255,
+        255, 90, 0,
+        t);
+    fillCenterNoShow(centerColor);
+
+    for (uint16_t i = 0; i < outerEdge_.numPixels(); ++i) {
+      float phase = (float)i / (float)outerEdge_.numPixels();
+      float wave = 0.5f + 0.5f * sinf(phase * 12.0f * PI + elapsedMs / 80.0f);
+      uint8_t r = (uint8_t)(255 * wave);
+      uint8_t g = (uint8_t)(120 * (1.0f - t) + 40 * t);
+      uint8_t b = (uint8_t)(40 * (1.0f - wave));
+      outerEdge_.setPixelColor(i, outerEdge_.Color(r, g, b));
+    }
+  }
+
+  centerRing_.show();
+  outerEdge_.show();
+}
+
 void LedManager::showDemoScene(const ControllerState& state, uint32_t nowMs) {
   switch (state.demo.sceneIndex % 4) {
     case 0: {
@@ -300,7 +531,7 @@ void LedManager::showDemoScene(const ControllerState& state, uint32_t nowMs) {
       showSolid(centerRing_.Color(0, 255, 200), outerEdge_.Color(255, 0, 180));
       break;
     case 3:
-      showDpad(state);
+      showDemoScene3Timed(nowMs - state.demo.sceneStartedMs);
       break;
   }
 }

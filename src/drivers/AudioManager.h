@@ -1,7 +1,10 @@
 #pragma once
 
-#include <FS.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <freertos/semphr.h>
 
+#include <FS.h>
 #include "core/ControllerState.h"
 #include "core/EventBus.h"
 
@@ -42,7 +45,8 @@ struct AudioRequest {
   bool interrupt = false;
   bool allowRepeat = false;
   float gain = 1.0f;
-    AudioRequest() = default;
+
+  AudioRequest() = default;
 
   AudioRequest(AudioCue c, uint8_t p, bool i, bool a, float g)
       : cue(c), priority(p), interrupt(i), allowRepeat(a), gain(g) {}
@@ -65,13 +69,19 @@ private:
     uint32_t dataSize = 0;
   };
 
+  SemaphoreHandle_t queueMutex_ = nullptr;
+  TaskHandle_t audioTaskHandle_ = nullptr;
+
+  static void audioTaskEntry(void* param);
+  void audioTaskLoop();
+  bool dequeue(AudioRequest& out);
+
   void initI2S();
   void playTone(float freqHz, uint32_t durationMs, float gain, bool leftOnly = false, bool rightOnly = false);
   bool playWavFromFs(const char* path);
   bool parseWavHeader(File& file, WavInfo& info);
-  void triggerCue(AudioCue cue, float gain, const ControllerState& state);
+  void triggerCue(AudioCue cue, float gain);
   const char* cueToWav(AudioCue cue) const;
-  bool popNext(AudioRequest& request);
 
   bool ready_ = false;
   bool fsReady_ = false;
