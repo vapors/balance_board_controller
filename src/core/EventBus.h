@@ -21,6 +21,9 @@ enum class EventType : uint8_t {
   BLE_SUBPROFILE_MENU_ENTER,
   BLE_SUBPROFILE_MENU_EXIT,
   BLE_SUBPROFILE_CHANGED,
+  WEBBLE_HIT,
+  WEBBLE_NEAR,
+  WEBBLE_MISS,
 };
 
 enum class InputId : uint8_t {

@@ -66,7 +66,21 @@ void HapticsManager::handleEvent(const Event& event) {
       demoPattern_ = 3;
       transientUntilMs_ = millis() + 180;
       break;
+    case EventType::WEBBLE_HIT:
+      demoPattern_ = 3;
+      transientUntilMs_ = millis() + 160;
+      break;
 
+    case EventType::WEBBLE_NEAR:
+      demoPattern_ = 1;
+      transientUntilMs_ = millis() + 90;
+      break;
+
+    case EventType::WEBBLE_MISS:
+      demoPattern_ = 2;
+      transientUntilMs_ = millis() + 120;
+      break;
+      
     default:
       break;
   }

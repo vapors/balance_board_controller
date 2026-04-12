@@ -1,0 +1,956 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Balance Board Gate Prototype</title>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      background: #05070d;
+    }
+
+    * { box-sizing: border-box; }
+    body { padding: 0; }
+
+    #canvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+    }
+
+    #ui {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      z-index: 10;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      color: #dbe2ff;
+      font-size: 13px;
+      background: rgba(10, 12, 20, 0.55);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 12px;
+      padding: 10px 12px;
+      backdrop-filter: blur(8px);
+      max-width: 460px;
+      transition: opacity 220ms ease, transform 220ms ease;
+    }
+
+    #ui.hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-8px);
+    }
+
+    #ui .row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+      align-items: center;
+    }
+
+    button {
+      border: 1px solid rgba(255,255,255,0.18);
+      background: rgba(255,255,255,0.06);
+      color: #dbe2ff;
+      padding: 8px 10px;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+
+    button:active { transform: translateY(1px); }
+
+    label {
+      display: inline-flex;
+      gap: 6px;
+      align-items: center;
+      cursor: pointer;
+    }
+
+    input[type="checkbox"] {
+      accent-color: #7d93ff;
+    }
+
+    .muted { opacity: 0.75; }
+    .ok { color: #7dffcf; font-weight: 600; }
+    .bad { color: #ff6f86; font-weight: 600; }
+
+    #hint {
+      margin-top: 8px;
+      line-height: 1.35;
+    }
+
+    #telemetry {
+      margin-top: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.4;
+      opacity: 0.9;
+    }
+
+    #overlayToggle {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      z-index: 10;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      border: 1px solid rgba(255,255,255,0.18);
+      background: rgba(10, 12, 20, 0.4);
+      color: #dbe2ff;
+      padding: 8px 10px;
+      border-radius: 10px;
+      cursor: pointer;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 200ms ease;
+    }
+
+    #overlayToggle.visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    #scoreHud {
+      position: absolute;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 9;
+      color: #eaf2ff;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-shadow: 0 0 18px rgba(90, 150, 255, 0.35);
+      opacity: 0;
+      transition: opacity 180ms ease;
+      pointer-events: none;
+    }
+
+    #scoreHud.visible {
+      opacity: 1;
+    }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <div><strong>Balance Board Gate Prototype</strong> <span class="muted">— Three.js</span></div>
+    <div id="status" class="muted">Input: <span id="inputMode" class="bad">waiting</span></div>
+    <div id="hapticsStatus" class="muted">Board haptics: <span id="hapticsMode" class="bad">disconnected</span></div>
+
+    <div class="row">
+      <button id="startBtn">Start Fullscreen</button>
+      <button id="pulseBtn">Pulse</button>
+      <button id="calBtn">Recenter</button>
+      <button id="connectBoardBtn">Connect Board Haptics</button>
+      <button id="hideBtn">Hide UI</button>
+    </div>
+
+    <div class="row">
+      <label><input type="checkbox" id="showScoreToggle" checked /> Show score</label>
+    </div>
+
+    <div id="hint" class="muted">
+      • axis 0 = left / right lean<br/>
+      • axis 1 = forward / back lean<br/>
+      • pass through gates for score<br/>
+      • near misses flash amber, misses flash red<br/>
+      • gamepad buttons trigger colored pulses<br/>
+      • optional Web Bluetooth sends hit / near / miss to the board
+    </div>
+
+    <div id="telemetry">
+      x: 0.00<br/>
+      y: 0.00<br/>
+      mag: 0.00<br/>
+      angle: 0°<br/>
+      speed: 0.00<br/>
+      turn: 0.00<br/>
+      score: 0
+    </div>
+  </div>
+
+  <button id="overlayToggle">Show UI</button>
+  <div id="scoreHud">Score 0</div>
+  <canvas id="canvas"></canvas>
+
+  <script type="module">
+    import * as THREE from "https://unpkg.com/three@0.160.0/build/three.module.js";
+
+    const WEBBLE_SERVICE_UUID = "7d940001-8f91-4d3d-bb8a-6c8f4a7a0001";
+    const WEBBLE_COMMAND_CHAR_UUID = "7d940002-8f91-4d3d-bb8a-6c8f4a7a0001";
+
+    const canvas = document.getElementById("canvas");
+    const ui = document.getElementById("ui");
+    const overlayToggle = document.getElementById("overlayToggle");
+    const inputModeEl = document.getElementById("inputMode");
+    const telemetryEl = document.getElementById("telemetry");
+    const scoreHud = document.getElementById("scoreHud");
+    const showScoreToggle = document.getElementById("showScoreToggle");
+    const hapticsModeEl = document.getElementById("hapticsMode");
+    const connectBoardBtn = document.getElementById("connectBoardBtn");
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x05070d, 0.055);
+
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 200);
+    camera.position.set(0, 0, 4.2);
+
+    const key = new THREE.DirectionalLight(0xffffff, 1.2);
+    key.position.set(2, 3, 2);
+    scene.add(key);
+
+    const fill = new THREE.DirectionalLight(0x7aa7ff, 0.55);
+    fill.position.set(-3, 1, -2);
+    scene.add(fill);
+
+    const ambient = new THREE.AmbientLight(0x3a4a7a, 0.25);
+    scene.add(ambient);
+
+    // ---------- Web Bluetooth bridge ----------
+    let boardDevice = null;
+    let boardServer = null;
+    let boardCommandChar = null;
+
+    function setHapticsStatus(connected, label = "") {
+      if (connected) {
+        hapticsModeEl.textContent = label || "connected";
+        hapticsModeEl.className = "ok";
+      } else {
+        hapticsModeEl.textContent = label || "disconnected";
+        hapticsModeEl.className = "bad";
+      }
+    }
+
+    async function connectBoardHaptics() {
+      if (!navigator.bluetooth) {
+        console.log("Web Bluetooth not supported in this browser");
+        setHapticsStatus(false, "unsupported");
+        return;
+      }
+
+      try {
+        //boardDevice = await navigator.bluetooth.requestDevice({
+        //  filters: [{ services: [WEBBLE_SERVICE_UUID] }],
+        //  optionalServices: [WEBBLE_SERVICE_UUID]
+        //});
+
+
+        boardDevice = await navigator.bluetooth.requestDevice({
+        acceptAllDevices: true,
+        optionalServices: [WEBBLE_SERVICE_UUID]
+        });
+
+        boardDevice.addEventListener("gattserverdisconnected", () => {
+          boardServer = null;
+          boardCommandChar = null;
+          setHapticsStatus(false, "disconnected");
+        });
+
+        boardServer = await boardDevice.gatt.connect();
+        const service = await boardServer.getPrimaryService(WEBBLE_SERVICE_UUID);
+        boardCommandChar = await service.getCharacteristic(WEBBLE_COMMAND_CHAR_UUID);
+
+        setHapticsStatus(true, "connected");
+        triggerPulse(0x7dffcf, 0.9);
+      } catch (err) {
+        console.log("Web Bluetooth connect failed:", err);
+        setHapticsStatus(false, "connect failed");
+      }
+    }
+
+    async function sendBoardCommand(cmd) {
+      if (!boardCommandChar) return false;
+
+      try {
+        const data = new TextEncoder().encode(cmd);
+        if (typeof boardCommandChar.writeValueWithoutResponse === "function") {
+          await boardCommandChar.writeValueWithoutResponse(data);
+        } else {
+          await boardCommandChar.writeValue(data);
+        }
+        return true;
+      } catch (err) {
+        console.log("Board command failed:", err);
+        setHapticsStatus(false, "write failed");
+        return false;
+      }
+    }
+
+    // ---------- Starfield ----------
+    const STAR_COUNT = 6000;
+    const STAR_RANGE_X = 28;
+    const STAR_RANGE_Y = 16;
+    const STAR_NEAR_Z = 6;
+    const STAR_FAR_Z = -70;
+
+    const starPositions = new Float32Array(STAR_COUNT * 3);
+    const starSizes = new Float32Array(STAR_COUNT);
+    const starBaseX = new Float32Array(STAR_COUNT);
+    const starBaseY = new Float32Array(STAR_COUNT);
+
+    function resetStar(i, randomizeZ = true) {
+      const idx = i * 3;
+      const baseX = (Math.random() - 0.5) * STAR_RANGE_X * 1.2;
+      const baseY = (Math.random() - 0.5) * STAR_RANGE_Y * 1.15;
+
+      starBaseX[i] = baseX;
+      starBaseY[i] = baseY;
+
+      starPositions[idx + 0] = baseX;
+      starPositions[idx + 1] = baseY;
+      starPositions[idx + 2] = randomizeZ
+        ? THREE.MathUtils.lerp(STAR_FAR_Z, STAR_NEAR_Z, Math.random())
+        : STAR_FAR_Z;
+
+      starSizes[i] = 1 + Math.random() * 2.0;
+    }
+
+    for (let i = 0; i < STAR_COUNT; i++) resetStar(i);
+
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute("position", new THREE.BufferAttribute(starPositions, 3));
+    starGeo.setAttribute("aSize", new THREE.BufferAttribute(starSizes, 1));
+
+    const starMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uOpacity: { value: 0.9 },
+        uColor: { value: new THREE.Color(0xE0F2FF) },
+      },
+      vertexShader: `
+        attribute float aSize;
+        varying float vAlpha;
+        void main() {
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * mv;
+          float dist = max(0.001, length(mv.xyz));
+          gl_PointSize = aSize * (90.0 / dist);
+          vAlpha = smoothstep(18.0, 2.0, dist);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying float vAlpha;
+        void main() {
+          vec2 uv = gl_PointCoord - 0.5;
+          float d = length(uv);
+          float alpha = smoothstep(0.5, 0.0, d);
+          alpha *= vAlpha * uOpacity;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
+    });
+
+    const stars = new THREE.Points(starGeo, starMat);
+    scene.add(stars);
+
+    // ---------- Orb ----------
+    const orbGroup = new THREE.Group();
+    scene.add(orbGroup);
+
+    const coreMat = new THREE.MeshPhysicalMaterial({
+      color: 0x7d93ff,
+      roughness: 0.25,
+      metalness: 0.0,
+      transmission: 0.35,
+      thickness: 0.6,
+      ior: 1.35,
+      clearcoat: 0.7,
+      clearcoatRoughness: 0.15,
+      emissive: new THREE.Color(0x2b4cff),
+      emissiveIntensity: 0.35,
+    });
+
+    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.6, 5), coreMat);
+    orbGroup.add(core);
+
+    const glowMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.FrontSide,
+      uniforms: {
+        uColor: { value: new THREE.Color(0x4b66ff) },
+        uOpacity: { value: 0.16 },
+        uPower: { value: 2.4 }
+      },
+      vertexShader: `
+        varying vec3 vNormal;
+        varying vec3 vViewDir;
+
+        void main() {
+          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          vNormal = normalize(normalMatrix * normal);
+          vViewDir = normalize(-mvPosition.xyz);
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        uniform float uPower;
+
+        varying vec3 vNormal;
+        varying vec3 vViewDir;
+
+        void main() {
+          float fresnel = pow(1.0 - max(dot(vNormal, vViewDir), 0.0), uPower);
+          float alpha = fresnel * uOpacity;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `
+    });
+
+    const glow = new THREE.Mesh(new THREE.SphereGeometry(1.08, 48, 48), glowMat);
+    orbGroup.add(glow);
+
+    const ringMat = new THREE.MeshStandardMaterial({
+      color: 0xa8b7ff,
+      roughness: 0.55,
+      metalness: 0.35,
+      emissive: new THREE.Color(0x1f2cff),
+      emissiveIntensity: 0.25,
+    });
+
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.0, 0.03, 16, 240), ringMat);
+    ring.rotation.x = Math.PI * 0.5;
+    orbGroup.add(ring);
+
+    const particleCount = 900;
+    const haloPositions = new Float32Array(particleCount * 3);
+    const haloSizes = new Float32Array(particleCount);
+
+    for (let i = 0; i < particleCount; i++) {
+      const u = Math.random();
+      const v = Math.random();
+      const theta = 2 * Math.PI * u;
+      const phi = Math.acos(2 * v - 1);
+      const r = 1.45 + Math.random() * 0.55;
+
+      haloPositions[i * 3 + 0] = r * Math.sin(phi) * Math.cos(theta);
+      haloPositions[i * 3 + 1] = r * Math.cos(phi);
+      haloPositions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+      haloSizes[i] = 0.6 + Math.random() * 1.8;
+    }
+
+    const pointsGeo = new THREE.BufferGeometry();
+    pointsGeo.setAttribute("position", new THREE.BufferAttribute(haloPositions, 3));
+    pointsGeo.setAttribute("aSize", new THREE.BufferAttribute(haloSizes, 1));
+
+    const pointsMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uOpacity: { value: 0.8 },
+        uColor: { value: new THREE.Color(0x6f86ff) },
+      },
+      vertexShader: `
+        attribute float aSize;
+        uniform float uTime;
+        varying float vFade;
+        void main() {
+          vec3 p = position;
+          float wob = sin(uTime * 0.9 + p.y * 2.0) * 0.015;
+          p += normalize(p) * wob;
+
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          gl_Position = projectionMatrix * mv;
+
+          float dist = length(mv.xyz);
+          gl_PointSize = aSize * (120.0 / dist);
+          vFade = smoothstep(3.5, 1.0, dist);
+        }
+      `,
+      fragmentShader: `
+        uniform float uOpacity;
+        uniform vec3 uColor;
+        varying float vFade;
+        void main() {
+          vec2 uv = gl_PointCoord - 0.5;
+          float d = length(uv);
+          float alpha = smoothstep(0.5, 0.0, d);
+          alpha *= uOpacity * vFade;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
+    });
+
+    const halo = new THREE.Points(pointsGeo, pointsMat);
+    orbGroup.add(halo);
+
+    // ---------- Gates ----------
+    const gates = [];
+    const gateCount = 6;
+    const GATE_NEAR_Z = 5;
+    const GATE_FAR_Z = -55;
+
+    function gateColor() {
+      return new THREE.Color().setHSL(Math.random(), 0.85, 0.6);
+    }
+
+    function createGate() {
+      const color = gateColor();
+      const mat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+
+      const mesh = new THREE.Mesh(
+        new THREE.TorusGeometry(0.95, 0.06, 18, 90),
+        mat
+      );
+
+      mesh.rotation.x = Math.PI * 0.5;
+      scene.add(mesh);
+
+      const gate = {
+        mesh,
+        radius: 0.95,
+        thickness: 0.28,
+        scored: false,
+        nearMissed: false,
+        missed: false
+      };
+
+      respawnGate(gate, true);
+      gates.push(gate);
+    }
+
+    function respawnGate(gate, randomZ = false) {
+      gate.mesh.position.x = (Math.random() - 0.5) * 4.8;
+      gate.mesh.position.y = (Math.random() - 0.5) * 2.6;
+      gate.mesh.position.z = randomZ
+        ? THREE.MathUtils.lerp(GATE_FAR_Z, -14, Math.random())
+        : GATE_FAR_Z - Math.random() * 18;
+
+      gate.mesh.material.color.copy(gateColor());
+      gate.mesh.material.opacity = 0.9;
+      gate.scored = false;
+      gate.nearMissed = false;
+      gate.missed = false;
+    }
+
+    for (let i = 0; i < gateCount; i++) createGate();
+
+    // ---------- Floor ----------
+    const floor = new THREE.Mesh(
+      new THREE.CircleGeometry(5, 64),
+      new THREE.MeshStandardMaterial({
+        color: 0x060814,
+        roughness: 1.0,
+        metalness: 0.0,
+        transparent: true,
+        opacity: 0.18
+      })
+    );
+    floor.rotation.x = -Math.PI * 0.5;
+    floor.position.y = -6.0;
+    scene.add(floor);
+
+    function resize() {
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(1, Math.floor(rect.width));
+      const h = Math.max(1, Math.floor(rect.height));
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+
+    window.addEventListener("resize", resize);
+    resize();
+
+    let targetEuler = new THREE.Euler(0, 0, 0, "YXZ");
+    let recenterOffset = new THREE.Euler(0, 0, 0, "YXZ");
+    let smoothedX = 0;
+    let smoothedY = 0;
+    let pulseT = 0;
+    let lastT = performance.now();
+    let pulseColor = new THREE.Color(0xffffff);
+    let score = 0;
+
+    const idleColor = new THREE.Color(0x7d93ff);
+    const idleEmissive = new THREE.Color(0x2b4cff);
+    const previousButtonStates = new Array(16).fill(false);
+
+    function updateScoreUI() {
+      scoreHud.textContent = `Score ${score}`;
+      telemetryEl.innerHTML =
+        `x: ${smoothedX.toFixed(2)}<br/>` +
+        `y: ${smoothedY.toFixed(2)}<br/>` +
+        `mag: ${Math.min(1, Math.hypot(smoothedX, smoothedY)).toFixed(2)}<br/>` +
+        `angle: ${Math.round(THREE.MathUtils.radToDeg(Math.atan2(smoothedY, smoothedX)))}°<br/>` +
+        `speed: ${currentStarSpeed.toFixed(2)}<br/>` +
+        `turn: ${currentTurnAmount.toFixed(2)}<br/>` +
+        `score: ${score}`;
+    }
+
+    function applyScoreVisibility() {
+      scoreHud.classList.toggle("visible", showScoreToggle.checked);
+    }
+
+    showScoreToggle.addEventListener("change", applyScoreVisibility);
+    applyScoreVisibility();
+
+    function pickPad() {
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      for (const p of pads) {
+        if (p) return p;
+      }
+      return null;
+    }
+
+    function lerp(a, b, t) {
+      return a + (b - a) * t;
+    }
+
+    function hideUI() {
+      ui.classList.add("hidden");
+      overlayToggle.classList.add("visible");
+    }
+
+    function showUI() {
+      ui.classList.remove("hidden");
+      overlayToggle.classList.remove("visible");
+    }
+
+    overlayToggle.addEventListener("click", showUI);
+    document.getElementById("hideBtn").addEventListener("click", hideUI);
+    connectBoardBtn.addEventListener("click", connectBoardHaptics);
+
+    async function enterFullscreen() {
+      const el = document.documentElement;
+      try {
+        if (el.requestFullscreen) {
+          await el.requestFullscreen();
+        } else if (el.webkitRequestFullscreen) {
+          await el.webkitRequestFullscreen();
+        }
+      } catch (err) {
+        console.log("Fullscreen request failed:", err);
+      }
+    }
+
+    function triggerPulse(colorHex, strength = 1.0) {
+      pulseT = Math.max(pulseT, strength);
+      pulseColor.set(colorHex);
+    }
+
+    async function rumbleGamepad({ strong = 0.8, weak = 0.4, duration = 120 } = {}) {
+      const pad = pickPad();
+      if (!pad) return false;
+
+      try {
+        if (pad.vibrationActuator && typeof pad.vibrationActuator.playEffect === "function") {
+          await pad.vibrationActuator.playEffect("dual-rumble", {
+            startDelay: 0,
+            duration,
+            weakMagnitude: weak,
+            strongMagnitude: strong
+          });
+          return true;
+        }
+
+        if (pad.vibrationActuator && typeof pad.vibrationActuator.pulse === "function") {
+          await pad.vibrationActuator.pulse(Math.max(strong, weak), duration);
+          return true;
+        }
+
+        if (pad.hapticActuators && pad.hapticActuators[0] && typeof pad.hapticActuators[0].pulse === "function") {
+          await pad.hapticActuators[0].pulse(Math.max(strong, weak), duration);
+          return true;
+        }
+      } catch (err) {
+        console.log("Rumble failed:", err);
+      }
+
+      return false;
+    }
+
+    function handleGamepadButtons(pad) {
+      if (!pad || !pad.buttons) return;
+
+      const buttonColors = {
+        0: 0x00d1ff,
+        1: 0xff4fd8,
+        2: 0x8dff4f,
+        3: 0xffb347,
+        4: 0x7d93ff,
+        5: 0xff6f86,
+        6: 0x6ffff2,
+        7: 0xf7ff6f
+      };
+
+      for (let i = 0; i < Math.min(pad.buttons.length, 16); i++) {
+        const pressed = !!pad.buttons[i].pressed;
+        if (pressed && !previousButtonStates[i]) {
+          const color = buttonColors[i] || 0xffffff;
+          triggerPulse(color, 1.0);
+        }
+        previousButtonStates[i] = pressed;
+      }
+    }
+
+    function updateOrbAppearanceFromLean(x, y) {
+      const mag = Math.min(1, Math.hypot(x, y));
+      const angle = Math.atan2(y, x);
+
+      if (mag < 0.06) {
+        coreMat.color.lerp(idleColor, 0.08);
+        coreMat.emissive.lerp(idleEmissive, 0.08);
+        glowMat.uniforms.uColor.value.lerp(idleEmissive, 0.08);
+        ringMat.color.lerp(idleColor, 0.08);
+        ringMat.emissive.lerp(idleEmissive, 0.08);
+        pointsMat.uniforms.uColor.value.lerp(idleColor, 0.08);
+
+        coreMat.emissiveIntensity = lerp(coreMat.emissiveIntensity, 0.35, 0.08);
+        glowMat.uniforms.uOpacity.value = lerp(glowMat.uniforms.uOpacity.value, 0.16, 0.08);
+        pointsMat.uniforms.uOpacity.value = lerp(pointsMat.uniforms.uOpacity.value, 0.75, 0.08);
+        return;
+      }
+
+      const hue = (angle + Math.PI) / (2 * Math.PI);
+      const leanColor = new THREE.Color().setHSL(hue, 0.85, 0.55);
+      const emissiveColor = leanColor.clone().multiplyScalar(0.65);
+
+      coreMat.color.lerp(leanColor, 0.15);
+      coreMat.emissive.lerp(emissiveColor, 0.15);
+      glowMat.uniforms.uColor.value.lerp(leanColor, 0.15);
+      ringMat.color.lerp(leanColor, 0.15);
+      ringMat.emissive.lerp(emissiveColor, 0.15);
+      pointsMat.uniforms.uColor.value.lerp(leanColor, 0.15);
+
+      coreMat.emissiveIntensity = 0.35 + mag * 0.9;
+      glowMat.uniforms.uOpacity.value = 0.16 + mag * 0.18;
+      pointsMat.uniforms.uOpacity.value = 0.75 + mag * 0.45;
+    }
+
+    let currentStarSpeed = 0;
+    let currentTurnAmount = 0;
+
+    function updateStarfield(dt, forwardLean, turnLean) {
+      const thrust = -forwardLean;
+      const baseSpeed = 6.0;
+      const boost = thrust * 22.0;
+      const starSpeed = baseSpeed + boost;
+
+      const turnAmount = THREE.MathUtils.clamp(turnLean, -1, 1);
+      const turnAbs = Math.abs(turnAmount);
+      const curveStrength = turnAmount * 9.0;
+      const compress = 1.0 - Math.min(turnAbs * 0.12, 0.12);
+      const overscanX = 1.0 + turnAbs * 0.45;
+      const overscanY = 1.0 + turnAbs * 0.18;
+
+      const pos = starGeo.attributes.position.array;
+
+      for (let i = 0; i < STAR_COUNT; i++) {
+        const idx = i * 3;
+
+        pos[idx + 2] += starSpeed * dt;
+
+        if (pos[idx + 2] > STAR_NEAR_Z) {
+          resetStar(i, false);
+          pos[idx + 2] = STAR_FAR_Z;
+        } else if (pos[idx + 2] < STAR_FAR_Z) {
+          resetStar(i, false);
+          pos[idx + 2] = STAR_NEAR_Z;
+        }
+
+        const zNorm = THREE.MathUtils.mapLinear(pos[idx + 2], STAR_FAR_Z, STAR_NEAR_Z, 0, 1);
+        const depthCurve = zNorm * zNorm;
+
+        const baseX = starBaseX[i];
+        const baseY = starBaseY[i];
+
+        pos[idx + 0] = (baseX * overscanX * compress) + curveStrength * depthCurve;
+        pos[idx + 1] = baseY * overscanY;
+      }
+
+      starGeo.attributes.position.needsUpdate = true;
+
+      const brightness = THREE.MathUtils.clamp(0.55 + Math.abs(thrust) * 0.55, 0.55, 1.2);
+      starMat.uniforms.uOpacity.value = brightness;
+      stars.rotation.z = lerp(stars.rotation.z, -turnAmount * 0.12, 0.08);
+
+      currentStarSpeed = starSpeed;
+      currentTurnAmount = turnAmount;
+
+      return { starSpeed, turnAmount };
+    }
+
+    function updateGates(dt, forwardLean, turnLean) {
+      const thrust = -forwardLean;
+      const baseSpeed = 6.0;
+      const boost = thrust * 22.0;
+      const gateSpeed = baseSpeed + boost;
+      const turnAmount = THREE.MathUtils.clamp(turnLean, -1, 1);
+
+      for (const gate of gates) {
+        gate.mesh.position.z += gateSpeed * dt;
+        gate.mesh.position.x += turnAmount * dt * 2.2;
+        gate.mesh.rotation.y += dt * 1.1;
+        gate.mesh.rotation.z += dt * 0.4;
+
+        const z = gate.mesh.position.z;
+        const dx = orbGroup.position.x - gate.mesh.position.x;
+        const dy = orbGroup.position.y - gate.mesh.position.y;
+        const dist = Math.hypot(dx, dy);
+
+        // Hit zone
+        if (!gate.scored && z > -0.45 && z < 0.45 && dist < gate.radius - gate.thickness) {
+          gate.scored = true;
+          score += 1;
+          gate.mesh.material.opacity = 1.0;
+          triggerPulse(gate.mesh.material.color.getHex(), 1.0);
+          rumbleGamepad({ strong: 1.0, weak: 0.6, duration: 110 });
+          sendBoardCommand("hit");
+          updateScoreUI();
+        }
+
+        // Near miss
+        if (!gate.nearMissed && !gate.scored && z > -0.4 && z < 0.6 && dist < gate.radius + 0.32) {
+          gate.nearMissed = true;
+          triggerPulse(0xffc857, 0.55);
+          sendBoardCommand("near");
+          gate.mesh.material.color.set(0xffc857);
+        }
+
+        // Full miss
+        if (!gate.missed && !gate.scored && z > 0.8) {
+          gate.missed = true;
+          triggerPulse(0xff4f6a, 0.65);
+          sendBoardCommand("miss");
+        }
+
+        if (z > GATE_NEAR_Z) {
+          respawnGate(gate, false);
+        }
+      }
+    }
+
+    document.getElementById("startBtn").addEventListener("click", async () => {
+      await enterFullscreen();
+      hideUI();
+      triggerPulse(0x7d93ff, 0.8);
+    });
+
+    document.getElementById("pulseBtn").addEventListener("click", () => {
+      triggerPulse(0xffffff, 1.0);
+      sendBoardCommand("pulse");
+    });
+
+    document.getElementById("calBtn").addEventListener("click", () => {
+      recenterOffset.x = smoothedX;
+      recenterOffset.y = smoothedY;
+      triggerPulse(0x7dffcf, 0.7);
+    });
+
+    function animate(t) {
+      resize();
+
+      const dt = Math.min(0.05, (t - lastT) / 1000);
+      lastT = t;
+      const time = t * 0.001;
+
+      const pad = pickPad();
+      let rawX = 0;
+      let rawY = 0;
+
+      if (pad) {
+        inputModeEl.textContent = "gamepad axes";
+        inputModeEl.className = "ok";
+
+        const ax0 = pad.axes[0] || 0;
+        const ax1 = pad.axes[1] || 0;
+        const dead = 0.08;
+
+        rawX = Math.abs(ax0) > dead ? ax0 : 0;
+        rawY = Math.abs(ax1) > dead ? ax1 : 0;
+
+        handleGamepadButtons(pad);
+      } else {
+        inputModeEl.textContent = "waiting for board";
+        inputModeEl.className = "bad";
+      }
+
+      smoothedX = lerp(smoothedX, rawX, 0.12);
+      smoothedY = lerp(smoothedY, rawY, 0.12);
+
+      const localX = THREE.MathUtils.clamp(smoothedX - recenterOffset.x, -1, 1);
+      const localY = THREE.MathUtils.clamp(smoothedY - recenterOffset.y, -1, 1);
+
+      targetEuler.y = localX * 0.9;
+      targetEuler.x = -localY * 0.7;
+      targetEuler.z = 0;
+
+      orbGroup.position.x = lerp(orbGroup.position.x, localX * 2.2, 0.08);
+      orbGroup.position.y = lerp(orbGroup.position.y, -localY * 1.3, 0.08);
+
+      updateOrbAppearanceFromLean(localX, localY);
+      updateStarfield(dt, localY, localX);
+      updateGates(dt, localY, localX);
+
+      const mag = Math.min(1, Math.hypot(localX, localY));
+      const qTarget = new THREE.Quaternion().setFromEuler(targetEuler);
+      orbGroup.quaternion.slerp(qTarget, 1 - Math.pow(0.001, dt));
+
+      const breathe = 1.0 + Math.sin(time * 1.6) * 0.02;
+      const leanScale = 1.0 + mag * 0.08;
+      const forwardAmount = THREE.MathUtils.clamp(-localY, 0, 1);
+      const accelShrink = 1.0 - forwardAmount * 0.18;
+
+      const orbScale = breathe * leanScale * accelShrink;
+      core.scale.setScalar(orbScale);
+      glow.scale.setScalar(
+        (1.0 + Math.sin(time * 1.2 + 0.8) * 0.03) *
+        (1.0 + mag * 0.06) *
+        accelShrink
+      );
+
+      ring.rotation.z = time * 0.45 + currentTurnAmount * 0.8;
+      ring.rotation.x = Math.PI * 0.5 + Math.sin(time * 0.8) * 0.12;
+
+      pointsMat.uniforms.uTime.value = time;
+
+      if (pulseT > 0) pulseT = Math.max(0, pulseT - dt * 1.6);
+      const pulse = pulseT * pulseT;
+
+      coreMat.emissive.lerp(pulseColor, pulse * 0.12);
+      glowMat.uniforms.uColor.value.lerp(pulseColor, pulse * 0.12);
+      ringMat.emissive.lerp(pulseColor, pulse * 0.10);
+      pointsMat.uniforms.uColor.value.lerp(pulseColor, pulse * 0.08);
+
+      coreMat.emissiveIntensity += pulse * 0.85;
+      glowMat.uniforms.uOpacity.value += pulse * 0.16;
+      pointsMat.uniforms.uOpacity.value += pulse * 0.24;
+
+      camera.position.x = lerp(camera.position.x, currentTurnAmount * 0.18, 0.08);
+      camera.lookAt(orbGroup.position.x * 0.15, orbGroup.position.y * 0.08, 0);
+
+      updateScoreUI();
+
+      renderer.render(scene, camera);
+      requestAnimationFrame(animate);
+    }
+
+    updateScoreUI();
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

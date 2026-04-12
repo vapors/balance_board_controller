@@ -14,6 +14,7 @@
 #include "drivers/IMUManager.h"
 #include "drivers/LedManager.h"
 #include "drivers/TouchManager.h"
+#include "drivers/WebBleBridgeManager.h"
 
 namespace {
 EventBus gEventBus;
@@ -26,6 +27,7 @@ LedManager gLedManager;
 HapticsManager gHapticsManager;
 AudioManager gAudioManager;
 BleGamepadManager gBleGamepadManager;
+WebBleBridgeManager gWebBleBridgeManager;
 GameController gGameController;
 FeedbackManager gFeedbackManager(gLedManager, gHapticsManager, gAudioManager);
 
@@ -117,12 +119,14 @@ void setup() {
   //gControllerState.touchHealthy = gTouchManager.begin(Wire, gEventBus);
   gButtonManager.begin(gEventBus);
   gControllerState.buttonsHealthy = true;
- gControllerState.imu.healthy = gImuManager.begin(Wire, gEventBus);
- gControllerState.ledsHealthy = gLedManager.begin();
+  gControllerState.imu.healthy = gImuManager.begin(Wire, gEventBus);
+  gControllerState.ledsHealthy = gLedManager.begin();
   gControllerState.hapticsHealthy = gHapticsManager.begin();
- gControllerState.audioHealthy = gAudioManager.begin();
+  gControllerState.audioHealthy = gAudioManager.begin();
   gBleGamepadManager.begin(gEventBus, gControllerState);
   gGameController.begin(gControllerState, gEventBus);
+  gWebBleBridgeManager.begin(gEventBus);
+
 
   const uint32_t nowMs = millis();
   //gTouchTask.reset(nowMs);
@@ -155,6 +159,7 @@ void loop() {
 
   if (gBleTask.ready(nowMs)) {
     gBleGamepadManager.update(nowMs, gControllerState);
+      gWebBleBridgeManager.update(nowMs);
   }
 
   if (gFeedbackTask.ready(nowMs)) {

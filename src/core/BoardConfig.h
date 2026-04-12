@@ -24,6 +24,10 @@ static constexpr int PIN_MOTOR_FR = 13;
 static constexpr int PIN_MOTOR_RL = 14;
 static constexpr int PIN_MOTOR_RR = 15;
 
+//web BLE service/characteristic UUIDs
+static constexpr const char* WEBBLE_SERVICE_UUID = "7d940001-8f91-4d3d-bb8a-6c8f4a7a0001";
+static constexpr const char* WEBBLE_COMMAND_CHAR_UUID = "7d940002-8f91-4d3d-bb8a-6c8f4a7a0001";
+
 static constexpr uint32_t I2C_CLOCK_HZ = 100000;
 static constexpr uint32_t TOUCH_UPDATE_MS = 10;
 static constexpr uint32_t BUTTON_UPDATE_MS = 10;
@@ -74,8 +78,8 @@ static constexpr uint32_t MODE_CHORD_HOLD_MS = 350;
 static constexpr uint32_t RESET_HOLD_MS = 3000;
 static constexpr uint32_t RESET_REARM_LOCKOUT_MS = 1000;
 
-static constexpr const char* BLE_DEVICE_NAME = "Balance Board Controller";
-static constexpr const char* BLE_MANUFACTURER = "Scott Milich";
+static constexpr const char* BLE_DEVICE_NAME = "BalanceLab-RB";
+static constexpr const char* BLE_MANUFACTURER = "Scott-Milich";
 
 
 static constexpr float AUDIO_MASTER_GAIN = 0.10f;

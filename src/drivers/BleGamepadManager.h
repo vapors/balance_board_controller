@@ -1,7 +1,7 @@
 #pragma once
 
 #include <BleGamepad.h>
-
+#include "core/BoardConfig.h"
 #include "core/ControllerState.h"
 #include "core/EventBus.h"
 
@@ -32,13 +32,13 @@ private:
   bool useBleSubprofileMenu(const ControllerState& state) const;
   void pushSimpleEvent(EventType type, int value = 0);
 
- // BleGamepad bleGamepad_;
+//BleGamepad bleGamepad_;
 
   BleGamepad bleGamepad_{
-    "BalanceLAB RocketBoard Pro",   // Device Name
-    "Pixel & Piece",       // Manufacturer
-    100                    // Battery %
-};
+    BoardConfig::BLE_DEVICE_NAME,
+    BoardConfig::BLE_MANUFACTURER,
+    100
+  };
 
   EventBus* eventBus_ = nullptr;
 
