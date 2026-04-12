@@ -32,34 +32,44 @@ void ButtonManager::begin(EventBus& eventBus) {
     lastStates_[i] = (digitalRead(kButtonPins[i]) == LOW);
   }
 }
-
 void ButtonManager::update(uint32_t nowMs, ControllerState& state) {
-  for (uint8_t i = 0; i < 4; ++i) {
-    const bool pressed = (digitalRead(kButtonPins[i]) == LOW);
-    if (pressed == lastStates_[i]) {
+  if (eventBus_ == nullptr) return;
+
+  for (int i = 0; i < 4; ++i) {
+    //const bool raw = digitalRead(BoardConfig::BUTTON_PINS[i]) == LOW;
+    const bool raw = digitalRead(kButtonPins[i]) == LOW;
+    // Detect raw change → reset debounce timer
+    if (raw != lastRawStates_[i]) {
+      lastRawStates_[i] = raw;
+      lastDebounceMs_[i] = nowMs;
+    }
+
+    // Wait until stable
+    if ((nowMs - lastDebounceMs_[i]) < BoardConfig::BUTTON_DEBOUNCE_MS) {
       continue;
     }
 
-    if ((nowMs - lastDebounceMs_[i]) < 8) {
-      continue;
-    }
-    lastDebounceMs_[i] = nowMs;
-    lastStates_[i] = pressed;
+    // If stable state changed → emit event
+    if (lastStates_[i] != raw) {
+      lastStates_[i] = raw;
 
-    Event event;
-    event.timestampMs = nowMs;
-    event.id = indexToInputId(i);
-    event.type = pressed ? EventType::BUTTON_DOWN : EventType::BUTTON_UP;
-    eventBus_->push(event);
+      const InputId id = static_cast<InputId>(
+        static_cast<int>(InputId::BTN_1) + i
+      );
 
-    switch (i) {
-      case 0: state.buttons.b1 = pressed; break;
-      case 1: state.buttons.b2 = pressed; break;
-      case 2: state.buttons.b3 = pressed; break;
-      case 3: state.buttons.b4 = pressed; break;
+      Event event;
+      event.type = raw ? EventType::BUTTON_DOWN : EventType::BUTTON_UP;
+      event.id = id;
+      event.value = raw ? 1 : 0;
+      event.timestampMs = nowMs;
+
+      eventBus_->push(event);
     }
-    state.anyInputActive = true;
-    state.lastInputMs = nowMs;
   }
-  state.buttonsHealthy = true;
+
+  // Update controller state
+  state.buttons.b1 = lastStates_[0];
+  state.buttons.b2 = lastStates_[1];
+  state.buttons.b3 = lastStates_[2];
+  state.buttons.b4 = lastStates_[3];
 }

@@ -21,6 +21,9 @@ private:
   Adafruit_MPR121 touch_;
   TwoWire* wire_ = nullptr;
   EventBus* eventBus_ = nullptr;
+
   uint16_t lastTouchedMask_ = 0;
+  uint16_t pendingTouchedMask_ = 0;
+  uint32_t pendingTouchedSinceMs_ = 0;
   bool healthy_ = false;
 };

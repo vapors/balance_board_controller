@@ -5,8 +5,15 @@ FeedbackManager::FeedbackManager(LedManager& ledManager, HapticsManager& haptics
 
 void FeedbackManager::handleEvent(const Event& event) {
   ledManager_.handleEvent(event);
-  hapticsManager_.handleEvent(event);
-  audioManager_.handleEvent(event);
+
+  if (event.type != EventType::TOUCH_DOWN && event.type != EventType::TOUCH_UP) {
+    if (event.type == EventType::DEMO_SCENE_CHANGED) {
+      audioManager_.stopNow();
+    }
+
+    hapticsManager_.handleEvent(event);
+    audioManager_.handleEvent(event);
+  }
 
   if (event.type == EventType::DEMO_SCENE_CHANGED) {
     ledManager_.setDemoFlash(0x202020);

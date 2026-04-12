@@ -18,6 +18,9 @@ enum class EventType : uint8_t {
   BLE_CONNECTED,
   BLE_DISCONNECTED,
   DEMO_SCENE_CHANGED,
+  BLE_SUBPROFILE_MENU_ENTER,
+  BLE_SUBPROFILE_MENU_EXIT,
+  BLE_SUBPROFILE_CHANGED,
 };
 
 enum class InputId : uint8_t {

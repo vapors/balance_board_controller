@@ -28,7 +28,6 @@ private:
   uint32_t computeOuterBalanceColor(float influence, float tiltMag) const;
   float computeOuterAngleRad(uint16_t index) const;
 
-//demo scene helpers:
   uint32_t lerpColor(
       Adafruit_NeoPixel& strip,
       uint8_t r1, uint8_t g1, uint8_t b1,
@@ -43,6 +42,7 @@ private:
   void drawOuterShockwave(float progress, uint32_t color);
   void showDemoScene3Timed(uint32_t elapsedMs);
 
+  uint32_t bleSubprofileColor() const;   // NEW
 
   Adafruit_NeoPixel centerRing_;
   Adafruit_NeoPixel outerEdge_;
@@ -50,4 +50,7 @@ private:
   uint32_t transientCenterColor_ = 0;
   uint32_t transientEdgeColor_ = 0;
   uint32_t transientUntilMs_ = 0;
+
+  bool bleSubprofileMenuActive_ = false; // NEW
+  uint8_t bleSubprofileSelection_ = 0;   // 0=balance,1=steering,2=hybrid
 };

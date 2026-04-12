@@ -106,24 +106,26 @@ void setup() {
   Serial.println();
   Serial.println("Balance Board Controller Phase 2.2");
   Serial.println("Hold BTN1 + BTN2 together ~350ms to cycle profiles | Hold BTN3 + BTN4 for 3s to reset");
+  Serial.println("In GamePad Mode: Hold BTN1 + BTN4 together ~350ms to enter control sub-menu  | Hold BTN3 & BTN4 to cycle sub-menu options");
+  Serial.println("teal = balance tilt mode | orange = steering mode | purple = hybrid arcade mode");
   Serial.println("LED1 = center ring, LED2 = outer perimeter");
 
   Wire.begin(BoardConfig::PIN_I2C_SDA, BoardConfig::PIN_I2C_SCL);
   Wire.setClock(BoardConfig::I2C_CLOCK_HZ);
   delay(20);
 
-  gControllerState.touchHealthy = gTouchManager.begin(Wire, gEventBus);
+  //gControllerState.touchHealthy = gTouchManager.begin(Wire, gEventBus);
   gButtonManager.begin(gEventBus);
   gControllerState.buttonsHealthy = true;
-  gControllerState.imu.healthy = gImuManager.begin(Wire, gEventBus);
-  gControllerState.ledsHealthy = gLedManager.begin();
+ gControllerState.imu.healthy = gImuManager.begin(Wire, gEventBus);
+ gControllerState.ledsHealthy = gLedManager.begin();
   gControllerState.hapticsHealthy = gHapticsManager.begin();
-  gControllerState.audioHealthy = gAudioManager.begin();
+ gControllerState.audioHealthy = gAudioManager.begin();
   gBleGamepadManager.begin(gEventBus, gControllerState);
   gGameController.begin(gControllerState, gEventBus);
 
   const uint32_t nowMs = millis();
-  gTouchTask.reset(nowMs);
+  //gTouchTask.reset(nowMs);
   gButtonTask.reset(nowMs);
   gImuTask.reset(nowMs);
   gLogicTask.reset(nowMs);
@@ -135,9 +137,9 @@ void setup() {
 void loop() {
   const uint32_t nowMs = millis();
 
-  if (gTouchTask.ready(nowMs)) {
-    gTouchManager.update(nowMs, gControllerState);
-  }
+  //if (gTouchTask.ready(nowMs)) {
+  //  gTouchManager.update(nowMs, gControllerState);
+ // }
   if (gButtonTask.ready(nowMs)) {
     gButtonManager.update(nowMs, gControllerState);
   }

@@ -37,6 +37,8 @@ enum class AudioCue : uint8_t {
   BALANCE_CENTERED,
   BALANCE_DRIFT,
   BALANCE_EXTREME,
+  BLE_SUBPROFILE_MENU_ENTER,
+  BLE_SUBPROFILE_CHANGED,
 };
 
 struct AudioRequest {
@@ -47,7 +49,6 @@ struct AudioRequest {
   float gain = 1.0f;
 
   AudioRequest() = default;
-
   AudioRequest(AudioCue c, uint8_t p, bool i, bool a, float g)
       : cue(c), priority(p), interrupt(i), allowRepeat(a), gain(g) {}
 };
@@ -60,6 +61,9 @@ public:
   void playDemoCue(uint8_t cueIndex);
   bool enqueue(const AudioRequest& request);
 
+  void requestStop();   // NEW
+  void stopNow();       // NEW
+
 private:
   struct WavInfo {
     uint32_t sampleRate = 0;
@@ -67,6 +71,7 @@ private:
     uint16_t bitsPerSample = 0;
     uint32_t dataOffset = 0;
     uint32_t dataSize = 0;
+    
   };
 
   SemaphoreHandle_t queueMutex_ = nullptr;
@@ -85,11 +90,16 @@ private:
 
   bool ready_ = false;
   bool fsReady_ = false;
+  volatile bool stopRequested_ = false;   // NEW
   AudioCue lastCue_ = AudioCue::NONE;
   uint32_t lastResetArmingToneMs_ = 0;
+
+    bool bleSubprofileMenuActive_ = false;
+  uint32_t bleSubprofileMenuEnteredMs_ = 0;
 
   AudioRequest queue_[AUDIO_REQUEST_QUEUE_CAPACITY];
   size_t queueHead_ = 0;
   size_t queueTail_ = 0;
   size_t queueCount_ = 0;
+
 };

@@ -15,10 +15,27 @@ void GameController::begin(ControllerState& state, EventBus& eventBus) {
 }
 
 void GameController::handleEvent(const Event& event, ControllerState& state) {
-  if (state.mode == SystemMode::MODE_DEMO && event.type == EventType::TOUCH_DOWN) {
-    state.demo.sceneIndex = (state.demo.sceneIndex + 1) % 4;
-    state.demo.sceneStartedMs = millis();
-    pushSimpleEvent(EventType::DEMO_SCENE_CHANGED, state.demo.sceneIndex);
+  if (state.mode == SystemMode::MODE_DEMO) {
+    if (event.type == EventType::BUTTON_DOWN) {
+      if (event.id == InputId::BTN_4) {
+        state.demo.sceneIndex = (state.demo.sceneIndex + 1) % 4;
+        state.demo.sceneStartedMs = millis();
+        pushSimpleEvent(EventType::DEMO_SCENE_CHANGED, state.demo.sceneIndex);
+        return;
+      }
+
+      if (event.id == InputId::BTN_3) {
+        state.demo.sceneIndex = (state.demo.sceneIndex + 3) % 4;
+        state.demo.sceneStartedMs = millis();
+        pushSimpleEvent(EventType::DEMO_SCENE_CHANGED, state.demo.sceneIndex);
+        return;
+      }
+    }
+
+    // In demo mode, touch should not auto-advance scenes anymore.
+    if (event.type == EventType::TOUCH_DOWN) {
+      return;
+    }
   }
 }
 
@@ -40,6 +57,7 @@ void GameController::enterMode(SystemMode mode, ControllerState& state) {
 
   if (mode == SystemMode::MODE_DEMO) {
     state.demo.active = true;
+    state.demo.sceneIndex = 0;
     state.demo.sceneStartedMs = millis();
   } else {
     state.demo.active = false;
@@ -119,6 +137,8 @@ void GameController::handleGlobalChords(uint32_t nowMs, ControllerState& state) 
       modeChordStartMs_ = nowMs;
     } else if ((nowMs - modeChordStartMs_) >= BoardConfig::MODE_CHORD_HOLD_MS) {
       cycleProfile(state);
+
+      // require release before retrigger
       modeChordLatched_ = false;
       modeChordStartMs_ = nowMs + 100000UL;
     }
@@ -140,6 +160,7 @@ void GameController::handleGlobalChords(uint32_t nowMs, ControllerState& state) 
     } else {
       const uint32_t heldMs = nowMs - resetChordStartMs_;
       state.resetArmed = true;
+
       if (heldMs >= BoardConfig::RESET_HOLD_MS) {
         state.resetHoldProgress = 255;
         pushSimpleEvent(EventType::BUTTON_DOWN, 99);
@@ -161,11 +182,9 @@ void GameController::handleGlobalChords(uint32_t nowMs, ControllerState& state) 
 }
 
 void GameController::stepDemoScene(uint32_t nowMs, ControllerState& state) {
-  if ((nowMs - state.demo.sceneStartedMs) >= BoardConfig::DEMO_STEP_MS) {
-    state.demo.sceneIndex = (state.demo.sceneIndex + 1) % 4;
-    state.demo.sceneStartedMs = nowMs;
-    pushSimpleEvent(EventType::DEMO_SCENE_CHANGED, state.demo.sceneIndex);
-  }
+  (void)nowMs;
+  (void)state;
+  // Manual scene control only in demo mode.
 }
 
 void GameController::injectDemoInputs(uint32_t nowMs, ControllerState& state) {
@@ -173,6 +192,12 @@ void GameController::injectDemoInputs(uint32_t nowMs, ControllerState& state) {
     return;
   }
   lastDemoInjectMs_ = nowMs;
+
+  // Only scene 3 injects synthetic D-pad activity.
+  // Do NOT clear real D-pad input in scenes 0, 1, or 2.
+  if ((state.demo.sceneIndex % 4) != 3) {
+    return;
+  }
 
   state.dpad = {};
   switch ((nowMs / 300) % 5) {
@@ -182,14 +207,13 @@ void GameController::injectDemoInputs(uint32_t nowMs, ControllerState& state) {
     case 3: state.dpad.left = true; break;
     case 4: state.dpad.center = true; break;
   }
-
-  // Leave physical buttons untouched so mode and reset chords remain reliable.
 }
 
 void GameController::pushSimpleEvent(EventType type, int value) {
   if (eventBus_ == nullptr) {
     return;
   }
+
   Event event;
   event.type = type;
   event.id = InputId::NONE;

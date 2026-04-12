@@ -12,7 +12,9 @@ public:
 
 private:
   void writeAll(uint8_t fl, uint8_t fr, uint8_t rl, uint8_t rr);
+  uint8_t applyDeadzoneAndEasing(float value01, float deadzone01, uint8_t maxOutput);
 
   uint8_t demoPattern_ = 0;
   uint32_t transientUntilMs_ = 0;
+  bool bleSubprofileMenuActive_ = false;
 };

@@ -36,7 +36,10 @@ struct DemoState {
   bool active = false;
   uint8_t sceneIndex = 0;
   uint32_t sceneStartedMs = 0;
+  uint8_t phase = 0;
+  uint32_t phaseStartMs = 0;
 };
+
 
 struct BleState {
   bool enabled = false;
